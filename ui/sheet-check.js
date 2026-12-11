@@ -9,11 +9,12 @@
 //  - подтверждение не переживает смену сессии, отмену, выход, ошибку: после них всё начинается с чтения;
 //  - ошибки показываются своими текстами; текст ответа сервера и токен в интерфейс не попадают.
 import { createSheetsApi, SHEET_ORDER, SHEET_SCHEMAS } from '../js/sheets-api.js';
-import { CONFIG } from '../js/config.js';
+import { resolveConfig, parseSpreadsheetInput, storeSpreadsheetId, readStoredSpreadsheetId, clearStoredSpreadsheetId } from '../js/spreadsheet-setting.js';
 import { createIcon } from './icons.js';
 
 export const ACTION = Object.freeze({
   CHECK: 'check', PREPARE: 'prepare', CONFIRM: 'confirm', CANCEL: 'cancel', SIGN_IN: 'sign-in', NONE: 'none',
+  CHOOSE: 'choose', SAVE: 'save', CANCEL_CHOOSE: 'cancel-choose', FORGET: 'forget',
 });
 
 // Тексты. ВАЖНО: часть формулировок взята из ТЗ 1.3 §26.11 и спецификации §4.5/§8.8, заголовок «Таблица не
@@ -35,12 +36,18 @@ const TEXTS = {
   initUnknown: { tone: 'err', tag: 'Результат неизвестен', icon: 'server', title: 'Создание листов могло выполниться частично', text: 'Связь с Google Таблицами прервалась во время создания. Ничего не удалялось. Сначала проверьте, что получилось: повторное создание возможно только после нового подтверждения.' },
   initFailed: { tone: 'err', tag: 'Ошибка создания', icon: 'server', title: 'Листы созданы не полностью', text: 'Создание остановилось. Ничего не удалялось. Проверьте таблицу: повторное создание возможно только после нового подтверждения.' },
   initBlocked: { tone: 'err', tag: 'Создание остановлено', icon: 'denied', title: 'Создание листов остановлено', text: 'Структура таблицы не подходит для автоматического создания. Данные не удалялись и не переименовывались. Проверьте таблицу.' },
-  config: { tone: 'wn', tag: 'Настройка', icon: 'table', title: 'Приложение не настроено', text: 'Не задана таблица для подключения. Обратитесь к владельцу приложения.' },
+  choose: { tone: 'wn', tag: 'Таблица', icon: 'table', title: 'Подключите Google Таблицу', text: 'Вставьте ссылку на свою Google Таблицу из адресной строки браузера. Ссылка хранится только в этом браузере: на сайт и в код приложения она не попадает. На другом устройстве её нужно вставить ещё раз.' },
 };
+const CHOOSE_FIELD = Object.freeze({ label: 'Ссылка на Google Таблицу', placeholder: 'https://docs.google.com/spreadsheets/d/…' });
+const CHOOSE_ERRORS = Object.freeze({
+  busy: 'Сейчас идёт запись импорта. Дождитесь её окончания и повторите.',
+  invalid: 'Это не похоже на ссылку на Google Таблицу. Скопируйте адрес таблицы целиком из адресной строки.',
+  storage: 'Браузер не дал сохранить или убрать ссылку (возможно, запрещено хранение данных сайта). Разрешите его и повторите.',
+});
 const AFTER_WRITE_NOTE = ' Часть листов могла быть уже создана: проверьте таблицу.';
 
 const ROW_VALUES = {
-  tableUnchecked: 'Не проверена', tableChecking: 'Проверяется…', tableOk: 'Доступна', tableDown: 'Недоступна', tableFailed: 'Не удалось проверить',
+  tableUnchecked: 'Не проверена', tableNotChosen: 'Не выбрана', tableChecking: 'Проверяется…', tableOk: 'Доступна', tableDown: 'Недоступна', tableFailed: 'Не удалось проверить',
   structureNone: '—', structureReady: 'Готова', structureNeedsInit: 'Требует инициализации', structureMismatch: 'Несовместима',
   checkedNone: '—',
 };
@@ -54,6 +61,7 @@ const PLAN_NOTES = {
 
 const button = (label, action, kind = 'secondary', disabled = false) => ({ label, action, kind, disabled });
 const CHECK_AGAIN = button('Проверить снова', ACTION.CHECK);
+const CHANGE_SHEET = button('Сменить таблицу', ACTION.CHOOSE);
 
 // ---------- модель ----------
 
@@ -122,15 +130,14 @@ export function describeError(error, { duringInit = false } = {}) {
 }
 
 const ERROR_CARDS = {
-  denied: [TEXTS.denied, [CHECK_AGAIN]],
-  'not-found': [TEXTS.notFound, [CHECK_AGAIN]],
+  denied: [TEXTS.denied, [CHECK_AGAIN, CHANGE_SHEET]],
+  'not-found': [TEXTS.notFound, [CHECK_AGAIN, CHANGE_SHEET]],
   auth: [TEXTS.auth, [button('Войти снова', ACTION.SIGN_IN, 'primary')]],
   'rate-limit': [TEXTS.rate, [CHECK_AGAIN]],
   temporary: [TEXTS.temporary, [CHECK_AGAIN]],
   'init-unknown': [TEXTS.initUnknown, [button('Проверить таблицу', ACTION.CHECK, 'primary')]],
   'init-failed': [TEXTS.initFailed, [button('Проверить таблицу', ACTION.CHECK, 'primary')]],
   'init-blocked': [TEXTS.initBlocked, [button('Проверить таблицу', ACTION.CHECK, 'primary')]],
-  config: [TEXTS.config, []],
 };
 const ALWAYS_AFTER_WRITE = new Set(['init-unknown', 'init-failed', 'init-blocked']);
 
@@ -145,6 +152,7 @@ function rowsFor(state) {
   const make = (table, structure) => ({ table, structure, checked });
   switch (state.phase) {
     case 'checking': return make(ROW_VALUES.tableChecking, ROW_VALUES.structureNone);
+    case 'choose': return state.cancellable ? rowsFor(state.previous ?? { phase: 'idle' }) : make(ROW_VALUES.tableNotChosen, ROW_VALUES.structureNone);
     case 'ready': return make(ROW_VALUES.tableOk, ROW_VALUES.structureReady);
     case 'not-prepared': case 'confirm': case 'initializing': return make(ROW_VALUES.tableOk, ROW_VALUES.structureNeedsInit);
     case 'mismatch': return make(ROW_VALUES.tableOk, ROW_VALUES.structureMismatch);
@@ -162,12 +170,19 @@ function rowsFor(state) {
  */
 export function buildSheetView(state = { phase: 'idle' }) {
   const rows = rowsFor(state);
-  const make = (card, buttons, items = [], text = card.text) => ({ tone: card.tone ?? '', tag: card.tag, icon: card.icon, title: card.title, text, items, buttons });
+  const make = (card, buttons, items = [], text = card.text, form = null) => ({ tone: card.tone ?? '', tag: card.tag, icon: card.icon, title: card.title, text, items, buttons, form });
   switch (state.phase) {
     case 'checking':
       return { rows, card: make(TEXTS.checking, []) };
     case 'ready':
-      return { rows, card: make(state.initialized ? TEXTS.initialized : TEXTS.ready, [CHECK_AGAIN], [], undefined) };
+      return { rows, card: make(state.initialized ? TEXTS.initialized : TEXTS.ready, [CHECK_AGAIN, CHANGE_SHEET], [], undefined) };
+    case 'choose': {
+      const buttons = [button('Сохранить', ACTION.SAVE, 'primary')];
+      if (state.cancellable) buttons.push(button('Отмена', ACTION.CANCEL_CHOOSE));
+      if (state.stored) buttons.push(button('Забыть ссылку на этом устройстве', ACTION.FORGET));
+      const form = { ...CHOOSE_FIELD, value: state.draft ?? '', error: CHOOSE_ERRORS[state.problem] ?? '' };
+      return { rows, card: make(TEXTS.choose, buttons, [], undefined, form) };
+    }
     case 'not-prepared':
       return { rows, card: make(TEXTS.notPrepared, [button('Подготовить таблицу', ACTION.PREPARE, 'primary'), CHECK_AGAIN]) };
     case 'confirm': {
@@ -195,6 +210,20 @@ export function buildSheetView(state = { phase: 'idle' }) {
 
 // ---------- контроллер ----------
 
+/** По умолчанию: убрать ID из этого браузера и перезагрузить страницу. */
+function defaultOnSpreadsheetForgotten() {
+  if (!clearStoredSpreadsheetId()) return false;
+  globalThis.location?.reload();
+  return true;
+}
+
+/** По умолчанию: сохранить ID в этом браузере и перезагрузить страницу, чтобы все разделы взяли новую таблицу. */
+function defaultOnSpreadsheetSaved(id) {
+  if (!storeSpreadsheetId(id)) return false;
+  globalThis.location?.reload();
+  return true;
+}
+
 function defaultCreateApi({ auth, config }) {
   if (typeof auth?.getAccessToken !== 'function') throw new TypeError('auth без getAccessToken');
   return createSheetsApi({
@@ -209,7 +238,9 @@ function defaultCreateApi({ auth, config }) {
  * Запись в таблицу возможна только в confirmInit() и только из confirm.
  */
 export function createSheetCheck({
-  auth, config = CONFIG, createApi = defaultCreateApi, now = () => new Date(), onChange = () => {}, applicationVersion = '',
+  auth, config = resolveConfig(), createApi = defaultCreateApi, now = () => new Date(), onChange = () => {}, applicationVersion = '',
+  onSpreadsheetSaved = defaultOnSpreadsheetSaved, onSpreadsheetForgotten = defaultOnSpreadsheetForgotten, isBusy = () => false,
+  hasStoredSpreadsheet = () => readStoredSpreadsheetId() !== null,
 } = {}) {
   if (!auth || typeof auth.getState !== 'function' || typeof auth.subscribe !== 'function') throw new TypeError('auth с getState() и subscribe() обязателен');
   let state = Object.freeze({ phase: 'idle', checkedAt: null });
@@ -238,7 +269,8 @@ export function createSheetCheck({
     if (!signedIn()) { reset(); return; }
     const run = ++generation;
     let client;
-    try { client = getApi(); } catch { set({ phase: 'error', error: { kind: 'config', afterWrite: false } }); return; }
+    if (typeof config?.SPREADSHEET_ID !== 'string' || !config.SPREADSHEET_ID.trim()) { set({ phase: 'choose', cancellable: false }); return; } // таблица на этом устройстве не выбрана
+    try { client = getApi(); } catch { set({ phase: 'error', error: { kind: 'temporary', afterWrite: false } }); return; }
     set({ phase: 'checking' });
     try {
       const inspection = await client.inspectSpreadsheet();
@@ -283,6 +315,39 @@ export function createSheetCheck({
     return true;
   }
 
+  /** «Сменить таблицу»: показать поле для ссылки. Таблица не меняется. */
+  function chooseSpreadsheet() {
+    if (!['ready', 'error', 'mismatch', 'not-prepared'].includes(state.phase)) return false;
+    set({ phase: 'choose', cancellable: true, previous: state, stored: Boolean(hasStoredSpreadsheet()) });
+    return true;
+  }
+
+  function cancelChoose() {
+    if (state.phase !== 'choose' || !state.cancellable) return false;
+    const { checkedAt: _ignored, ...previous } = state.previous;
+    set(previous);
+    return true;
+  }
+
+  /** Сохранить ссылку на этом устройстве. Неверная ссылка не сохраняется. */
+  function saveSpreadsheet(text) {
+    if (state.phase !== 'choose') return false;
+    const id = parseSpreadsheetInput(text);
+    const draft = typeof text === 'string' ? text : '';
+    if (!id) { set({ ...state, draft, problem: 'invalid' }); return false; }
+    if (isBusy()) { set({ ...state, draft, problem: 'busy' }); return false; }
+    if (!onSpreadsheetSaved(id)) { set({ ...state, draft, problem: 'storage' }); return false; }
+    return true;
+  }
+
+  /** «Забыть ссылку на этом устройстве»: убрать сохранённый ID (таблица не меняется). */
+  function forgetSpreadsheet() {
+    if (state.phase !== 'choose' || !state.stored) return false;
+    if (isBusy()) { set({ ...state, problem: 'busy' }); return false; }
+    if (!onSpreadsheetForgotten()) { set({ ...state, problem: 'storage' }); return false; }
+    return true;
+  }
+
   function reset() {
     generation += 1;
     if (state.phase !== 'idle') set({ phase: 'idle' });
@@ -306,7 +371,7 @@ export function createSheetCheck({
     generation += 1;
   }
 
-  return Object.freeze({ start, stop, check, requestInit, cancelInit, confirmInit, getState: () => state });
+  return Object.freeze({ start, stop, check, requestInit, cancelInit, confirmInit, chooseSpreadsheet, cancelChoose, saveSpreadsheet, forgetSpreadsheet, getState: () => state });
 }
 
 // ---------- DOM ----------
@@ -338,8 +403,12 @@ export function mountSheetCheck({ root, auth, documentRef = globalThis.document,
   let destroyed = false;
   let controller = null;
 
-  function onAction(action) {
+  function onAction(action, field) {
     if (!controller || destroyed) return;
+    if (action === ACTION.CHOOSE) { controller.chooseSpreadsheet(); return; }
+    if (action === ACTION.CANCEL_CHOOSE) { controller.cancelChoose(); return; }
+    if (action === ACTION.FORGET) { controller.forgetSpreadsheet(); return; }
+    if (action === ACTION.SAVE) { controller.saveSpreadsheet(field?.value ?? ''); return; }
     if (action === ACTION.CHECK) controller.check();
     else if (action === ACTION.PREPARE) controller.requestInit();
     else if (action === ACTION.CANCEL) controller.cancelInit();
@@ -378,13 +447,32 @@ export function mountSheetCheck({ root, auth, documentRef = globalThis.document,
       }
       parts.push(list);
     }
+    let field = null;
+    if (view.card.form) {
+      const label = make('label', 'sheet-field');
+      field = make('input');
+      field.type = 'url';
+      field.name = 'spreadsheet';
+      field.placeholder = view.card.form.placeholder;
+      field.value = view.card.form.value;
+      field.setAttribute('autocomplete', 'off');
+      field.setAttribute('spellcheck', 'false');
+      field.addEventListener('keydown', (event) => { if (event.key === 'Enter') { event.preventDefault?.(); onAction(ACTION.SAVE, field); } });
+      label.append(make('span', null, view.card.form.label), field);
+      parts.push(label);
+      if (view.card.form.error) {
+        const error = make('p', 'field-error', view.card.form.error);
+        error.setAttribute('role', 'alert');
+        parts.push(error);
+      }
+    }
     if (view.card.buttons.length) {
       const buttons = make('div', 'btns');
       for (const spec of view.card.buttons) {
         const node = make('button', spec.kind, spec.label);
         node.type = 'button';
         node.disabled = spec.disabled;
-        node.addEventListener('click', () => onAction(spec.action));
+        node.addEventListener('click', () => onAction(spec.action, field));
         buttons.append(node);
       }
       parts.push(buttons);

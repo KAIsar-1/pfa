@@ -10,12 +10,12 @@
 import { createSheetsApi } from './sheets-api.js';
 import { commitImport as defaultCommitImport } from './import-commit.js';
 import { loadPossibleDuplicates as loadPairs, resolvePossibleDuplicate } from './duplicate-review.js';
-import { CONFIG } from './config.js';
+import { resolveConfig } from './spreadsheet-setting.js';
 
 /**
  * @param {Object} deps
  * @param {{ getAccessToken: () => (string|null) }} deps.auth  источник токена (js/auth.js)
- * @param {Object} [deps.config]        { SPREADSHEET_ID }
+ * @param {Object} [deps.config]        { SPREADSHEET_ID }; по умолчанию ID таблицы этого устройства (js/spreadsheet-setting.js)
  * @param {Function} [deps.fetchImpl]   по умолчанию fetch браузера
  * @param {Function} [deps.createApi]   по умолчанию createSheetsApi (для тестов)
  * @param {Function|null} [deps.commitImport]  ({ sheetsApi, preview, fileInfo, now }) => Promise<{ importId, importStatus, importedCount, duplicateCount }>;
@@ -23,7 +23,7 @@ import { CONFIG } from './config.js';
  * @param {() => Date} [deps.now]       часы; commitImport получает Date, как confirmDrafts в js/import-queue.js
  */
 export function createSheetsLink({
-  auth, config = CONFIG, fetchImpl, createApi = createSheetsApi, commitImport = defaultCommitImport, now = () => new Date(),
+  auth, config = resolveConfig(), fetchImpl, createApi = createSheetsApi, commitImport = defaultCommitImport, now = () => new Date(),
 } = {}) {
   if (!auth || typeof auth !== 'object') throw new TypeError('auth обязателен');
   let api = null;
@@ -51,5 +51,5 @@ export function createSheetsLink({
   const loadPossibleDuplicates = async () => loadPairs(getApi());
   const resolveDuplicate = async ({ duplicateCheckId, decision }) => resolvePossibleDuplicate({ sheetsApi: getApi(), duplicateCheckId, decision, now: now() });
 
-  return Object.freeze({ getApi, loadTransactions, onConfirm, loadPossibleDuplicates, resolveDuplicate });
+  return Object.freeze({ config, getApi, loadTransactions, onConfirm, loadPossibleDuplicates, resolveDuplicate });
 }

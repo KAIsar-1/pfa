@@ -2,7 +2,8 @@
 // Токен сюда не попадает: видно только состояние auth ({status, expiresAt, scope}) и ошибки AuthError.
 // Тексты выводятся как обычный текст (textContent), без разметки. Тексты состояний взяты из макета.
 import { AuthError, loadGoogleIdentityServices } from '../js/auth.js';
-import { CONFIG, missingConfig } from '../js/config.js';
+import { CONFIG } from '../js/config.js';
+import { missingSiteConfig } from '../js/spreadsheet-setting.js';
 import { createIcon } from './icons.js';
 
 export const ACTION = Object.freeze({ SIGN_IN: 'sign-in', RETRY_GIS: 'retry-gis', NONE: 'none' });
@@ -87,7 +88,7 @@ export function mountLoginPage({
   documentRef = globalThis.document,
 } = {}) {
   if (!root || !auth) throw new TypeError('root и auth обязательны');
-  const missing = missingConfig(config);
+  const missing = missingSiteConfig(config); // ID таблицы задаётся после входа, на устройстве (W27)
   const make = (tag, className, text) => {
     const node = documentRef.createElement(tag);
     if (className) node.className = className;

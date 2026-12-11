@@ -1073,6 +1073,8 @@ export function mountImportSection({
   confirmButton.addEventListener('click', confirmImport);
 
   return {
+    /** Идёт запись импорта в таблицу (смену таблицы и перезагрузку в это время не делаем). */
+    isBusy: () => confirming,
     destroy() {
       if (destroyed) return;
 

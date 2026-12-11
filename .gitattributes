@@ -1,0 +1,2 @@
+# Сторонние сборки храним байт в байт: их хеши закреплены в tests/pdfjs-vendor.test.js
+vendor/** -text

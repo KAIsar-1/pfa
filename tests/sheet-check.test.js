@@ -34,7 +34,7 @@ function fakeAuth(status = 'signed_in') {
 }
 
 /** Собирает: имитацию таблицы + auth + настоящий sheets-api + экран. prepare(server) выполняется до монтирования. */
-function setup({ sheets = {}, status = 'signed_in', config = CONFIG_OK, timeoutMs = 1000, prepare = () => {}, prepareAuth = () => {} } = {}) {
+function setup({ sheets = {}, status = 'signed_in', config = CONFIG_OK, timeoutMs = 1000, prepare = () => {}, prepareAuth = () => {}, onSpreadsheetSaved = () => true, onSpreadsheetForgotten = () => true, hasStoredSpreadsheet = () => false, isBusy = () => false } = {}) {
   const server = createFakeSheets(sheets);
   prepare(server);
   const auth = fakeAuth(status);
@@ -45,14 +45,15 @@ function setup({ sheets = {}, status = 'signed_in', config = CONFIG_OK, timeoutM
     return { ...api, initializeSheets: (options) => { initializeCalls.push(options); return api.initializeSheets(options); } };
   };
   const root = new FakeEl('div');
-  const mounted = mountSheetCheck({ root, auth, config, createApi, now: () => NOW, documentRef: fakeDocument() });
+  const mounted = mountSheetCheck({ root, auth, config, createApi, now: () => NOW, documentRef: fakeDocument(), onSpreadsheetSaved, onSpreadsheetForgotten, hasStoredSpreadsheet, isBusy });
   const card = () => root.find((n) => n.tagName === 'article');
   const cardTitle = () => { const c = card(); return c ? textOf(c.find((n) => n.tagName === 'h3')) : null; };
   const cardText = () => { const c = card(); return c ? textOf(c) : ''; };
   const labels = () => { const c = card(); const box = c?.find((n) => hasClass(n, 'btns')); return box ? box.children.map((b) => b.textContent) : []; };
   const click = (label) => { const c = card(); const node = c.find((n) => n.tagName === 'button' && n.textContent === label); assert.ok(node, `нет кнопки «${label}»`); node.click(); };
+  const field = () => card()?.find((n) => n.tagName === 'input') ?? null;
   const rows = () => Object.fromEntries(root.find((n) => hasClass(n, 'sheet-rows')).children.map((kv) => [kv.children[0].textContent, kv.children[1].textContent]));
-  return { server, auth, root, mounted, controller: mounted.controller, initializeCalls, card, cardTitle, cardText, labels, click, rows };
+  return { server, auth, root, mounted, controller: mounted.controller, initializeCalls, card, cardTitle, cardText, labels, click, rows, field };
 }
 
 const readyServer = () => ({ titles: SHEET_ORDER, grids: readyGrids() });
@@ -129,7 +130,7 @@ test('buildSheetView: тексты и кнопки каждого состоян
   assert.deepEqual(view({ phase: 'checking' }).card.buttons, []);
   assert.equal(view({ phase: 'ready' }).card.title, 'Таблица подготовлена');
   assert.equal(view({ phase: 'ready', initialized: true }).card.title, 'Листы созданы');
-  assert.deepEqual(view({ phase: 'ready' }).card.buttons.map((b) => b.label), ['Проверить снова']);
+  assert.deepEqual(view({ phase: 'ready' }).card.buttons.map((b) => b.label), ['Проверить снова', 'Сменить таблицу']);
 
   const notPrepared = view({ phase: 'not-prepared' }).card;
   assert.equal(notPrepared.title, 'Таблица доступна, но не подготовлена');
@@ -159,7 +160,8 @@ test('buildSheetView: ошибки — 403 и 404 предлагают пров�
   assert.equal(card('denied').title, 'Нет доступа к Google Таблице');
   assert.equal(card('denied').tag, 'Нет доступа к таблице');
   assert.equal(card('denied').text, 'У этого аккаунта нет прав на выбранную таблицу. Войдите в другой аккаунт или попросите владельца таблицы дать вам доступ.');
-  assert.deepEqual(card('denied').buttons.map((b) => [b.label, b.action]), [['Проверить снова', ACTION.CHECK]]);
+  assert.deepEqual(card('denied').buttons.map((b) => [b.label, b.action]), [['Проверить снова', ACTION.CHECK], ['Сменить таблицу', ACTION.CHOOSE]]);
+  assert.deepEqual(card('not-found').buttons.map((b) => b.action), [ACTION.CHECK, ACTION.CHOOSE]);
   assert.equal(card('not-found').title, 'Таблица не найдена');
   assert.match(card('not-found').text, /Проверьте права доступа/);
   assert.equal(card('auth').title, 'Сеанс Google истёк, войдите повторно');
@@ -172,7 +174,7 @@ test('buildSheetView: ошибки — 403 и 404 предлагают пров�
   assert.equal(card('init-unknown').title, 'Создание листов могло выполниться частично');
   assert.equal(card('init-failed').title, 'Листы созданы не полностью');
   assert.equal(card('init-blocked').title, 'Создание листов остановлено');
-  assert.equal(card('config').title, 'Приложение не настроено');
+  assert.equal(card('config').title, 'Не удалось связаться с Google Таблицами', 'вид «config» больше не используется (W27): неизвестный вид — общая временная ошибка');
   assert.equal(card('что-то-новое').title, 'Не удалось связаться с Google Таблицами'); // неизвестный вид -> безопасный текст
   // ошибка во время создания: чтение могло оставить часть листов
   assert.match(card('denied', true).text, /Часть листов могла быть уже создана/);
@@ -228,7 +230,7 @@ test('состояние «таблица готова»: чтение без з
   const ctx = setup({ sheets: readyServer() });
   await settle();
   assert.equal(ctx.cardTitle(), 'Таблица подготовлена');
-  assert.deepEqual(ctx.labels(), ['Проверить снова']);
+  assert.deepEqual(ctx.labels(), ['Проверить снова', 'Сменить таблицу']);
   assert.deepEqual(ctx.rows(), { 'Таблица': 'Доступна', 'Структура': 'Готова', 'Последняя проверка': '10:05:09' });
   const reads = ctx.server.log.length;
   ctx.click('Проверить снова');
@@ -433,7 +435,7 @@ for (const [status, title, row, hint] of [[403, 'Нет доступа к Google
     await settle();
     assert.equal(ctx.cardTitle(), title);
     assert.match(ctx.cardText(), hint);
-    assert.deepEqual(ctx.labels(), ['Проверить снова']);
+    assert.deepEqual(ctx.labels(), ['Проверить снова', 'Сменить таблицу']);
     assert.equal(ctx.rows()['Таблица'], row);
     assert.equal(ctx.rows()['Структура'], '—');
     assert.equal(ctx.rows()['Последняя проверка'], '—', 'проверка не удалась — времени успешной проверки нет');
@@ -509,13 +511,143 @@ test('состояние «таймаут»: запрос завис — «Не 
   release();
 });
 
-test('приложение не настроено: нет ID таблицы — «Приложение не настроено», запросов нет', async () => {
+test('W27: таблица на устройстве не выбрана — поле для ссылки, запросов нет, технических деталей нет', async () => {
   const ctx = setup({ sheets: readyServer(), config: { ...CONFIG_OK, SPREADSHEET_ID: '' } });
   await settle();
-  assert.equal(ctx.cardTitle(), 'Приложение не настроено');
-  assert.match(ctx.cardText(), /Обратитесь к владельцу/);
-  assert.doesNotMatch(ctx.cardText(), /Client ID|SPREADSHEET|config\.js/); // технические детали не показываем
+  assert.equal(ctx.cardTitle(), 'Подключите Google Таблицу');
+  assert.match(ctx.cardText(), /хранится только в этом браузере/);
+  assert.doesNotMatch(ctx.cardText(), /Client ID|SPREADSHEET|config\.js|localStorage/);
+  assert.deepEqual(ctx.labels(), ['Сохранить']); // отменить нечего: таблицы ещё нет
+  assert.equal(ctx.field().type, 'url');
+  assert.equal(ctx.rows()['Таблица'], 'Не выбрана');
   assert.equal(ctx.server.log.length, 0);
+});
+
+test('W27: заглушка REPLACE_WITH_… в config.js считается «таблица не выбрана»', async () => {
+  const { resolveConfig } = await import('../js/spreadsheet-setting.js');
+  const config = resolveConfig({ storage: null, config: { ...CONFIG_OK, SPREADSHEET_ID: 'REPLACE_WITH_SPREADSHEET_ID' } });
+  const ctx = setup({ sheets: readyServer(), config });
+  await settle();
+  assert.equal(ctx.cardTitle(), 'Подключите Google Таблицу');
+  assert.equal(ctx.server.log.length, 0);
+});
+
+test('W27: неверная ссылка не сохраняется и показывает подсказку; верная передаётся на сохранение как ID', async () => {
+  const saved = [];
+  const ctx = setup({ sheets: readyServer(), config: { ...CONFIG_OK, SPREADSHEET_ID: '' }, onSpreadsheetSaved: (id) => { saved.push(id); return true; } });
+  await settle();
+  ctx.field().value = 'https://example.com/spreadsheets/d/1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789-_AbCdE/edit';
+  ctx.click('Сохранить');
+  assert.deepEqual(saved, []);
+  assert.match(ctx.cardText(), /Это не похоже на ссылку на Google Таблицу/);
+  assert.equal(ctx.field().value, 'https://example.com/spreadsheets/d/1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789-_AbCdE/edit', 'введённое не теряется');
+  ctx.field().value = '  https://docs.google.com/spreadsheets/d/1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789-_AbCdE/edit#gid=0  ';
+  ctx.click('Сохранить');
+  assert.deepEqual(saved, ['1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789-_AbCdE']);
+  assert.equal(ctx.server.log.length, 0, 'сохранение ссылки само по себе не обращается к таблице');
+});
+
+test('W27: браузер не дал сохранить — понятная ошибка, ID не теряется молча', async () => {
+  const ctx = setup({ sheets: readyServer(), config: { ...CONFIG_OK, SPREADSHEET_ID: '' }, onSpreadsheetSaved: () => false });
+  await settle();
+  ctx.field().value = '1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789-_AbCdE';
+  ctx.click('Сохранить');
+  assert.match(ctx.cardText(), /Браузер не дал сохранить или убрать ссылку/);
+  assert.equal(ctx.cardTitle(), 'Подключите Google Таблицу');
+});
+
+test('W27: «Сменить таблицу» на готовой таблице открывает поле, «Отмена» возвращает прежнее состояние без новых запросов', async () => {
+  const ctx = setup({ sheets: readyServer() });
+  await settle();
+  const reads = ctx.server.log.length;
+  ctx.click('Сменить таблицу');
+  assert.equal(ctx.cardTitle(), 'Подключите Google Таблицу');
+  assert.deepEqual(ctx.labels(), ['Сохранить', 'Отмена']);
+  assert.equal(ctx.rows()['Таблица'], 'Доступна', 'пока новая не сохранена, строки описывают прежнюю таблицу');
+  ctx.click('Отмена');
+  assert.equal(ctx.cardTitle(), 'Таблица подготовлена');
+  assert.deepEqual(ctx.labels(), ['Проверить снова', 'Сменить таблицу']);
+  assert.equal(ctx.server.log.length, reads);
+  assertNoWrites(ctx);
+});
+
+test('W27: «Забыть ссылку на этом устройстве» есть только при сохранённой ссылке и не обращается к таблице', async () => {
+  let forgotten = 0;
+  const ctx = setup({ sheets: readyServer(), hasStoredSpreadsheet: () => true, onSpreadsheetForgotten: () => { forgotten += 1; return true; } });
+  await settle();
+  const reads = ctx.server.log.length;
+  ctx.click('Сменить таблицу');
+  assert.deepEqual(ctx.labels(), ['Сохранить', 'Отмена', 'Забыть ссылку на этом устройстве']);
+  ctx.click('Забыть ссылку на этом устройстве');
+  assert.equal(forgotten, 1);
+  assert.equal(ctx.server.log.length, reads);
+  assertNoWrites(ctx);
+
+  const none = setup({ sheets: readyServer() });
+  await settle();
+  none.click('Сменить таблицу');
+  assert.deepEqual(none.labels(), ['Сохранить', 'Отмена']);
+
+  const failing = setup({ sheets: readyServer(), hasStoredSpreadsheet: () => true, onSpreadsheetForgotten: () => false });
+  await settle();
+  failing.click('Сменить таблицу');
+  failing.click('Забыть ссылку на этом устройстве');
+  assert.match(failing.cardText(), /Браузер не дал сохранить или убрать ссылку/);
+});
+
+test('W27: пока идёт запись импорта, новую ссылку не сохраняем и не забываем — введённое не теряется', async () => {
+  let busy = true;
+  const saved = [];
+  let forgotten = 0;
+  const ctx = setup({ sheets: readyServer(), isBusy: () => busy, hasStoredSpreadsheet: () => true, onSpreadsheetSaved: (id) => { saved.push(id); return true; }, onSpreadsheetForgotten: () => { forgotten += 1; return true; } });
+  await settle();
+  ctx.click('Сменить таблицу');
+  ctx.field().value = '1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789-_AbCdE';
+  ctx.click('Сохранить');
+  assert.match(ctx.cardText(), /Сейчас идёт запись импорта/);
+  assert.equal(ctx.field().value, '1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789-_AbCdE');
+  ctx.click('Забыть ссылку на этом устройстве');
+  assert.deepEqual([saved.length, forgotten], [0, 0]);
+  busy = false;
+  ctx.click('Сохранить');
+  assert.equal(saved.length, 1);
+});
+
+test('W27: по умолчанию ссылка сохраняется в localStorage и страница перезагружается', async () => {
+  const data = new Map();
+  let reloads = 0;
+  const saved = { localStorage: Object.getOwnPropertyDescriptor(globalThis, 'localStorage'), location: Object.getOwnPropertyDescriptor(globalThis, 'location') };
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { getItem: (k) => data.get(k) ?? null, setItem: (k, v) => data.set(k, String(v)), removeItem: (k) => data.delete(k) } });
+  Object.defineProperty(globalThis, 'location', { configurable: true, value: { reload: () => { reloads += 1; } } });
+  try {
+    const server = createFakeSheets(readyServer());
+    const root = new FakeEl('div');
+    const auth = fakeAuth();
+    const createApi = ({ auth: a }) => createSheetsApi({ spreadsheetId: SPREADSHEET_ID, getAccessToken: async () => a.getAccessToken(), fetchImpl: server.fetchImpl, sleep: async () => {} });
+    const mounted = mountSheetCheck({ root, auth, config: { ...CONFIG_OK, SPREADSHEET_ID: '' }, createApi, now: () => NOW, documentRef: fakeDocument() });
+    await settle();
+    const article = () => root.find((n) => n.tagName === 'article');
+    article().find((n) => n.tagName === 'input').value = 'https://docs.google.com/spreadsheets/d/1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789-_AbCdE/edit';
+    article().find((n) => n.tagName === 'button' && n.textContent === 'Сохранить').click();
+    assert.equal(data.get('pfa.spreadsheetId'), '1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789-_AbCdE');
+    assert.equal(reloads, 1);
+    assert.equal(server.log.length, 0);
+    mounted.destroy();
+  } finally {
+    for (const [key, descriptor] of Object.entries(saved)) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor); else delete globalThis[key];
+    }
+  }
+});
+
+test('W27: «Сменить таблицу» после 404 сохраняет новую ссылку', async () => {
+  const saved = [];
+  const ctx = setup({ sheets: readyServer(), prepare: (server) => server.fail('metadata', { status: 404 }), onSpreadsheetSaved: (id) => { saved.push(id); return true; } });
+  await settle();
+  ctx.click('Сменить таблицу');
+  ctx.field().value = 'https://docs.google.com/spreadsheets/u/1/d/1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789-_AbCdE/edit?usp=sharing';
+  ctx.click('Сохранить');
+  assert.deepEqual(saved, ['1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789-_AbCdE']);
 });
 
 // ---------- ошибки во время создания листов ----------
