@@ -51,8 +51,8 @@ test('тексты состояний соответствуют макету', 
   assert.equal(signing.title, 'Ожидаем Google');
   assert.deepEqual(signing.buttons, []);
   const relogin = buildLoginView({ ...ready, relogin: true });
-  assert.equal(relogin.title, 'Войдите в Google снова');
-  assert.equal(relogin.buttons[0].label, 'Войти снова');
+  assert.equal(relogin.title, 'Продолжите работу');
+  assert.equal(relogin.buttons[0].label, 'Продолжить');
 });
 
 test('коды ошибок -> карточки макета', () => {
@@ -175,8 +175,8 @@ test('режим relogin', async () => {
   t.gis.resolve({});
   await tick();
   assert.equal(t.card.dataset.mode, 'relogin');
-  assert.equal(t.tag(), 'Нужен повторный вход');
-  assert.equal(t.buttons()[0].textContent, 'Войти снова');
+  assert.equal(t.tag(), 'Срок входа истёк');
+  assert.equal(t.buttons()[0].textContent, 'Продолжить');
 });
 
 test('destroy: отписка, карточка удалена, поздний ответ скрипта ничего не рисует', async () => {

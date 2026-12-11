@@ -132,7 +132,7 @@ export function describeError(error, { duringInit = false } = {}) {
 const ERROR_CARDS = {
   denied: [TEXTS.denied, [CHECK_AGAIN, CHANGE_SHEET]],
   'not-found': [TEXTS.notFound, [CHECK_AGAIN, CHANGE_SHEET]],
-  auth: [TEXTS.auth, [button('Войти снова', ACTION.SIGN_IN, 'primary')]],
+  auth: [TEXTS.auth, [button('Продолжить', ACTION.SIGN_IN, 'primary')]],
   'rate-limit': [TEXTS.rate, [CHECK_AGAIN]],
   temporary: [TEXTS.temporary, [CHECK_AGAIN]],
   'init-unknown': [TEXTS.initUnknown, [button('Проверить таблицу', ACTION.CHECK, 'primary')]],

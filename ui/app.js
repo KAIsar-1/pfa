@@ -1,7 +1,8 @@
 // Точка входа: страница входа -> каркас приложения (вёрстка по макету пары А). Логика входа живёт в js/auth.js.
-// Токен хранится в памяти страницы, поэтому приложение работает как одна страница (без перехода между .html):
+// Токен хранится в памяти страницы и, до истечения срока, на устройстве (W32, js/session-store.js):
 // экраны импорта и другие подключаются как разделы каркаса в следующих шагах.
 import { createAuth } from '../js/auth.js';
+import { createSessionStore } from '../js/session-store.js';
 import { createIcon } from './icons.js';
 import { mountLoginPage } from './login-page.js';
 import { createSheetsLink } from '../js/sheets-link.js';
@@ -47,7 +48,7 @@ export function nextTableReady(previous, state) {
 }
 
 export function startApp({
-  root, auth = createAuth(), documentRef = globalThis.document, watchOptions = {}, sheetOptions = {},
+  root, auth = createAuth({ persist: createSessionStore() }), documentRef = globalThis.document, watchOptions = {}, sheetOptions = {},
   link = createSheetsLink({ auth }), windowRef = globalThis, sections = {},
 } = {}) {
   const mountImport = sections.mountImport ?? mountImportSection;
@@ -295,8 +296,15 @@ export function startApp({
     shell.loginValue.textContent = valid ? 'Действует' : 'Истёк';
   }
 
+  let accountAsked = false; // адрес аккаунта для «Продолжить» запрашивается один раз за открытие страницы
+  function rememberAccount() {
+    if (accountAsked || typeof link.rememberAccount !== 'function') return;
+    accountAsked = true;
+    Promise.resolve().then(() => link.rememberAccount()).catch(() => {});
+  }
+
   function update(state) {
-    if (state.status === 'signed_in') everSignedIn = true;
+    if (state.status === 'signed_in') { everSignedIn = true; rememberAccount(); }
     const screen = pickScreen(state.status, everSignedIn);
     const nextBase = screen === 'login' ? 'login' : 'shell';
     if (nextBase !== base) {

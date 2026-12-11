@@ -6,7 +6,9 @@ import { inspect } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import {
   createAuth, loadGoogleIdentityServices, AuthError, GOOGLE_SHEETS_SCOPE, GIS_SCRIPT_URL, MAX_TOKEN_LIFETIME_SEC,
+  REQUESTED_SCOPES, DRIVE_APPDATA_SCOPE, EMAIL_SCOPE,
 } from '../js/auth.js';
+import { createSessionStore, SESSION_KEY, ACCOUNT_KEY } from '../js/session-store.js';
 import { CONFIG } from '../js/config.js';
 
 const SCOPE = 'https://www.googleapis.com/auth/spreadsheets';
@@ -96,7 +98,8 @@ test('initTokenClient вызывается один раз с client_id, нуж�
   await auth.signIn();
   assert.equal(log.inits.length, 1);
   assert.equal(log.inits[0].client_id, CLIENT_ID);
-  assert.equal(log.inits[0].scope, SCOPE);
+  assert.equal(log.inits[0].scope, REQUESTED_SCOPES);
+  assert.deepEqual(REQUESTED_SCOPES.split(' '), [SCOPE, DRIVE_APPDATA_SCOPE, EMAIL_SCOPE]);
   assert.equal(typeof log.inits[0].callback, 'function');
   assert.equal(typeof log.inits[0].error_callback, 'function');
 });
@@ -165,11 +168,19 @@ test('scope не выдан: SCOPE_NOT_GRANTED, токен не сохраняе
   assert.deepEqual(log.revokes, [SECRET]);
 });
 
-test('hasGrantedAllScopes проверяется именно для scope spreadsheets', async () => {
-  let seen;
-  const { auth } = setup({ granted: (response, scopes) => { seen = scopes; return true; } });
+test('hasGrantedAllScopes: обязателен spreadsheets, drive.appdata проверяется отдельно', async () => {
+  const seen = [];
+  const { auth } = setup({ granted: (response, scopes) => { seen.push(scopes); return true; } });
   await auth.signIn();
-  assert.deepEqual(seen, [SCOPE]);
+  assert.deepEqual(seen, [[SCOPE], [DRIVE_APPDATA_SCOPE]]);
+  assert.equal(auth.getState().drive, true);
+});
+
+test('W32: без drive.appdata вход проходит, drive = false', async () => {
+  const { auth } = setup({ granted: (response, scopes) => scopes[0] === SCOPE });
+  await auth.signIn();
+  assert.equal(auth.getState().status, 'signed_in');
+  assert.equal(auth.getState().drive, false);
 });
 
 test('некорректные ответы (нет токена, нет срока, срок <= 0, не объект) -> TOKEN_ERROR', async () => {
@@ -597,4 +608,137 @@ test('A2: после отклонённого срока можно войти �
   const state = await auth.signIn();
   assert.equal(state.status, 'signed_in');
   assert.equal(auth.getAccessToken(), SECRET);
+});
+
+// ---------- W32: сессия на устройстве ----------
+
+function memoryStorage(initial = {}) {
+  const map = new Map(Object.entries(initial));
+  return {
+    map,
+    getItem: (k) => (map.has(k) ? map.get(k) : null),
+    setItem: (k, v) => { map.set(k, String(v)); },
+    removeItem: (k) => { map.delete(k); },
+  };
+}
+function fakeWindow() {
+  const handlers = new Set();
+  return {
+    addEventListener: (type, fn) => { if (type === 'storage') handlers.add(fn); },
+    removeEventListener: (type, fn) => handlers.delete(fn),
+    fire: (event) => { for (const fn of handlers) fn(event); },
+    handlers,
+  };
+}
+function persisted(storageOverrides = {}) {
+  const storage = memoryStorage(storageOverrides);
+  const win = fakeWindow();
+  return { storage, win, persist: createSessionStore({ storage, windowRef: win }) };
+}
+
+test('W32: после входа токен, срок и drive сохраняются; новый экземпляр входит без запроса к Google', async () => {
+  const { storage, win, persist } = persisted();
+  const first = setup({}, { persist });
+  await first.auth.signIn();
+  const record = JSON.parse(storage.map.get(SESSION_KEY));
+  assert.equal(record.token, SECRET);
+  assert.equal(record.drive, true);
+  const second = setup({}, { persist: createSessionStore({ storage, windowRef: win }), now: () => 1_000_000 + 10 * 60_000 });
+  assert.equal(second.auth.getState().status, 'signed_in');
+  assert.equal(second.auth.getAccessToken(), SECRET);
+  assert.equal(second.log.inits.length, 0);
+});
+
+test('W32: истёкший токен при загрузке не используется: expired, токен стёрт, остаётся отметка', () => {
+  const { storage, persist } = persisted({ [SESSION_KEY]: JSON.stringify({ v: 1, token: SECRET, expiresAt: 1_000_000 + 30_000, drive: true }) });
+  const { auth } = setup({}, { persist });
+  assert.equal(auth.getState().status, 'expired');
+  assert.equal(auth.getAccessToken(), null);
+  assert.ok(!storage.map.get(SESSION_KEY).includes(SECRET));
+  assert.deepEqual(JSON.parse(storage.map.get(SESSION_KEY)), { v: 1, expired: true });
+});
+
+test('W32: срок истёк во время работы -> токен стёрт из хранилища, состояние expired', async () => {
+  const { storage, persist } = persisted();
+  const clock = { t: 1_000_000 };
+  const { auth } = setup({}, { persist, now: () => clock.t });
+  await auth.signIn();
+  clock.t += 3_600_000;
+  assert.equal(auth.getState().status, 'expired');
+  assert.ok(!storage.map.get(SESSION_KEY).includes(SECRET));
+});
+
+test('W32: испорченная или чужая запись игнорируется', () => {
+  for (const raw of ['{', '[]', JSON.stringify({ v: 2, token: 'x', expiresAt: 9e15 }), JSON.stringify({ v: 1, token: '', expiresAt: 9e15 }),
+    JSON.stringify({ v: 1, token: 'x', expiresAt: 'soon' })]) {
+    const { persist } = persisted({ [SESSION_KEY]: raw });
+    assert.equal(setup({}, { persist }).auth.getState().status, 'signed_out', raw);
+  }
+  const tooLong = persisted({ [SESSION_KEY]: JSON.stringify({ v: 1, token: SECRET, expiresAt: 1_000_000 + (MAX_TOKEN_LIFETIME_SEC + 60) * 1_000 }) });
+  assert.equal(setup({}, { persist: tooLong.persist }).auth.getAccessToken(), null);
+});
+
+test('W32: «Продолжить» передаёт login_hint сохранённого аккаунта; без адреса — только prompt', async () => {
+  const { persist } = persisted();
+  const { auth, log } = setup({}, { persist });
+  await auth.signIn();
+  assert.deepEqual(log.requests[0], { prompt: '' });
+  assert.equal(auth.rememberAccount('owner@example.com'), true);
+  assert.equal(auth.rememberAccount('not an email'), false);
+  await auth.signOut();
+  assert.equal(persist.loadHint(), null, 'выход стирает адрес');
+  auth.rememberAccount('owner@example.com');
+  await auth.signIn();
+  assert.deepEqual(log.requests[1], { prompt: '', login_hint: 'owner@example.com' });
+});
+
+test('W32: «Выйти» стирает токен и адрес на устройстве и отзывает токен, даже восстановленный без загрузки GIS', async () => {
+  const { storage, persist } = persisted({
+    [SESSION_KEY]: JSON.stringify({ v: 1, token: SECRET, expiresAt: 1_000_000 + 3_000_000, drive: false }),
+    [ACCOUNT_KEY]: 'owner@example.com',
+  });
+  const { auth, log } = setup({}, { persist });
+  assert.equal(auth.getState().status, 'signed_in');
+  const result = await auth.signOut();
+  assert.deepEqual(result, { revoked: true });
+  assert.deepEqual(log.revokes, [SECRET]);
+  assert.equal(storage.map.has(SESSION_KEY), false);
+  assert.equal(storage.map.has(ACCOUNT_KEY), false);
+  assert.equal(auth.getState().status, 'signed_out');
+});
+
+test('W32: выход в другой вкладке выводит и эту; вход в другой вкладке подхватывается', async () => {
+  const { storage, win, persist } = persisted();
+  const { auth } = setup({}, { persist });
+  const states = [];
+  auth.subscribe((state) => states.push(state.status));
+  await auth.signIn();
+  win.fire({ key: SESSION_KEY, newValue: null });
+  assert.equal(auth.getState().status, 'signed_out');
+  win.fire({ key: SESSION_KEY, newValue: JSON.stringify({ v: 1, token: 'other-tab-token', expiresAt: 1_000_000 + 3_000_000, drive: true }) });
+  assert.equal(auth.getAccessToken(), 'other-tab-token');
+  assert.equal(auth.getState().drive, true);
+  win.fire({ key: 'unrelated', newValue: 'x' });
+  win.fire({ key: SESSION_KEY, newValue: JSON.stringify({ v: 1, expired: true }) });
+  assert.equal(auth.getState().status, 'expired');
+  win.fire({ key: null, newValue: null }); // хранилище очищено целиком
+  assert.equal(auth.getState().status, 'signed_out');
+  assert.deepEqual(states, ['signing_in', 'signed_in', 'signed_out', 'signed_in', 'expired', 'signed_out']);
+});
+
+test('W32: недоступное хранилище не ломает вход', async () => {
+  const broken = { getItem() { throw new Error('denied'); }, setItem() { throw new Error('denied'); }, removeItem() { throw new Error('denied'); } };
+  const { auth } = setup({}, { persist: createSessionStore({ storage: broken, windowRef: null }) });
+  await auth.signIn();
+  assert.equal(auth.getState().status, 'signed_in');
+  await auth.signOut();
+  assert.equal(auth.getState().status, 'signed_out');
+});
+
+test('W32: session-store не делает сетевых запросов и не пишет в консоль', () => {
+  const source = fs.readFileSync(fileURLToPath(new URL('../js/session-store.js', import.meta.url)), 'utf8')
+    .replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"`\\])\/\/.*$/gm, '$1');
+  for (const forbidden of [/\bconsole\./, /\bfetch\s*\(/, /XMLHttpRequest/, /sessionStorage/, /document\.cookie/]) {
+    assert.doesNotMatch(source, forbidden, String(forbidden));
+  }
 });

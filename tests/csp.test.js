@@ -34,7 +34,7 @@ for (const page of ['index.html', 'import.html']) {
 
 test('index.html: сеть только к Google Sheets и входу Google; стили и HTML без inline', () => {
   const policy = csp('index.html');
-  assert.deepEqual(policy['connect-src'], ["'self'", 'https://sheets.googleapis.com', 'https://oauth2.googleapis.com', 'https://accounts.google.com/gsi/']);
+  assert.deepEqual(policy['connect-src'], ["'self'", 'https://sheets.googleapis.com', 'https://www.googleapis.com', 'https://oauth2.googleapis.com', 'https://accounts.google.com/gsi/']);
   assert.deepEqual(policy['frame-src'], ['https://accounts.google.com/gsi/']);
   assert.ok(!policy['style-src'].includes("'unsafe-inline'"));
   const page = html('index.html');

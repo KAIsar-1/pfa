@@ -11,7 +11,7 @@ export const ACTION = Object.freeze({ SIGN_IN: 'sign-in', RETRY_GIS: 'retry-gis'
 const CARDS = {
   signedOut: { tag: 'Не подключён', icon: 'user', title: 'Google не подключён', text: 'Чтобы работать с таблицей, войдите в аккаунт Google.' },
   signingIn: { tag: 'Вход выполняется', icon: 'clock', title: 'Ожидаем Google', text: 'Завершите вход в окне Google. Не закрывайте это окно, пока вход не закончится.' },
-  relogin: { tag: 'Нужен повторный вход', icon: 'refresh', title: 'Войдите в Google снова', text: 'Срок входа истёк. Чтобы продолжить, войдите в Google ещё раз.' },
+  relogin: { tag: 'Срок входа истёк', icon: 'refresh', title: 'Продолжите работу', text: 'Google выдаёт вход на час. Нажмите «Продолжить» — окно Google откроется и закроется само.' },
   denied: { tone: 'err', tag: 'Отказ или отмена входа', icon: 'denied', title: 'Доступ не предоставлен', text: 'Вы закрыли окно Google или не разрешили доступ. Без разрешения приложение не сможет работать с вашей таблицей. Войдите снова и разрешите доступ.' },
   blocked: { tone: 'err', tag: 'Окно входа заблокировано', icon: 'window', title: 'Браузер заблокировал окно входа', text: 'Разрешите всплывающие окна для этого сайта в настройках браузера и повторите вход.' },
   network: { tone: 'err', tag: 'Сетевая ошибка', icon: 'wifiOff', title: 'Нет связи с интернетом', text: 'Не удалось связаться с серверами Google. Проверьте подключение к сети и повторите попытку.' },
@@ -55,8 +55,10 @@ export function cardForError(error) {
  * @returns {{tone: string, tag: string, icon: string, title: string, text: string, buttons: Array}}
  */
 export function buildLoginView({ status = 'signed_out', gis = 'loading', gisError = null, error = null, missing = [], relogin = false } = {}) {
-  const base = relogin ? CARDS.relogin : CARDS.signedOut;
-  const signLabel = relogin ? 'Войти снова' : 'Войти через Google';
+  // W32: истёкший вход (в том числе сразу после открытия страницы) продолжается одной кнопкой.
+  const again = relogin || status === 'expired';
+  const base = again ? CARDS.relogin : CARDS.signedOut;
+  const signLabel = again ? 'Продолжить' : 'Войти через Google';
   const make = (card, buttons) => ({ tone: card.tone ?? '', tag: card.tag, icon: card.icon, title: card.title, text: card.text, buttons });
 
   if (missing.length) {

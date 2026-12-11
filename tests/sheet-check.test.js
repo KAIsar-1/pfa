@@ -165,7 +165,7 @@ test('buildSheetView: ошибки — 403 и 404 предлагают пров�
   assert.equal(card('not-found').title, 'Таблица не найдена');
   assert.match(card('not-found').text, /Проверьте права доступа/);
   assert.equal(card('auth').title, 'Сеанс Google истёк, войдите повторно');
-  assert.deepEqual(card('auth').buttons.map((b) => [b.label, b.action]), [['Войти снова', ACTION.SIGN_IN]]);
+  assert.deepEqual(card('auth').buttons.map((b) => [b.label, b.action]), [['Продолжить', ACTION.SIGN_IN]]);
   assert.equal(card('auth').tag, 'Нужен повторный вход');
   assert.equal(card('auth').text, 'Срок входа истёк. Чтобы продолжить, войдите в Google ещё раз.');
   assert.equal(card('rate-limit').title, 'Слишком много запросов');
@@ -459,9 +459,9 @@ test('состояние «401»: «Сеанс Google истёк, войдите
   const ctx = setup({ sheets: readyServer(), prepare: (server) => server.fail('metadata', { status: 401 }) });
   await settle();
   assert.equal(ctx.cardTitle(), 'Сеанс Google истёк, войдите повторно');
-  assert.deepEqual(ctx.labels(), ['Войти снова']);
+  assert.deepEqual(ctx.labels(), ['Продолжить']);
   assert.equal(ctx.auth.calls.signIn, 0, 'сам вход не запускается');
-  ctx.click('Войти снова');
+  ctx.click('Продолжить');
   assert.equal(ctx.auth.calls.signIn, 1);
   // имитация нового входа: сначала «signing_in», потом «signed_in»
   ctx.server.clearFaults();
@@ -476,7 +476,7 @@ test('токен исчез при проверке (срок истёк): за�
   const ctx = setup({ sheets: readyServer(), prepareAuth: (auth) => auth.setToken(null) }); // статус «вошли», а токена уже нет
   await settle();
   assert.equal(ctx.cardTitle(), 'Сеанс Google истёк, войдите повторно');
-  assert.deepEqual(ctx.labels(), ['Войти снова']);
+  assert.deepEqual(ctx.labels(), ['Продолжить']);
   assert.equal(ctx.server.log.length, 0);
 });
 

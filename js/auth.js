@@ -1,9 +1,11 @@
 // Вход через Google Identity Services, token model (только access token, без refresh token).
 //
-// - Scope один: https://www.googleapis.com/auth/spreadsheets.
-// - Токен живёт только в памяти этого экземпляра: нет localStorage, sessionStorage,
-//   IndexedDB, cookie и логов. Наружу токен отдаёт только getAccessToken()/ensureToken();
-//   состояние (getState, подписчики) и ошибки токена не содержат.
+// - Обязательный scope: spreadsheets. Дополнительно запрашиваются drive.appdata (ID таблицы в скрытой
+//   папке приложения, W33) и userinfo.email (подсказка аккаунта для «Продолжить», W32); их можно не выдать.
+// - W32: токен хранится через внедрённый persist (js/session-store.js, localStorage) до истечения срока,
+//   поэтому обновление страницы не требует входа. Без persist токен живёт только в памяти.
+//   Сам модуль к хранилищам, cookie, сети и консоли не обращается. Наружу токен отдаёт только
+//   getAccessToken()/ensureToken(); состояние (getState, подписчики) и ошибки токена не содержат.
 // - Все внешние зависимости внедряются (загрузка GIS, часы, таймеры), поэтому модуль
 //   проверяется тестами без сети и браузера.
 // - Client ID берётся из js/config.js (он не секретный). Client Secret не нужен и не используется.
@@ -14,6 +16,9 @@
 import { CONFIG } from './config.js';
 
 export const GOOGLE_SHEETS_SCOPE = 'https://www.googleapis.com/auth/spreadsheets';
+export const DRIVE_APPDATA_SCOPE = 'https://www.googleapis.com/auth/drive.appdata';
+export const EMAIL_SCOPE = 'https://www.googleapis.com/auth/userinfo.email';
+export const REQUESTED_SCOPES = [GOOGLE_SHEETS_SCOPE, DRIVE_APPDATA_SCOPE, EMAIL_SCOPE].join(' ');
 export const GIS_SCRIPT_URL = 'https://accounts.google.com/gsi/client';
 
 const PROMPTS = new Set(['', 'consent', 'select_account']);
@@ -123,10 +128,12 @@ export function createAuth({
   clearTimeoutFn = globalThis.clearTimeout?.bind(globalThis),
   requestTimeoutMs = DEFAULT_REQUEST_TIMEOUT_MS,
   expirySkewMs = DEFAULT_EXPIRY_SKEW_MS,
+  persist = null,
 } = {}) {
-  let token = null;        // только здесь, только в памяти
+  let token = null;        // в памяти; копия — только в persist (W32)
   let expiresAt = 0;
   let expired = false;     // токен был и истёк
+  let drive = false;       // выдан ли drive.appdata
   let gis = null;
   let tokenClient = null;
   let pending = null;
@@ -134,14 +141,39 @@ export function createAuth({
   const listeners = new Set();
 
   const isValid = () => token !== null && now() < expiresAt - expirySkewMs;
+  const persistCall = (method, ...args) => {
+    try { return typeof persist?.[method] === 'function' ? persist[method](...args) : undefined; } catch { return undefined; }
+  };
 
   function purgeIfExpired() {
     if (token !== null && !isValid()) {
       token = null;
       expiresAt = 0;
+      drive = false;
       expired = true;
+      persistCall('markExpired');
       emit();
     }
+  }
+
+  /** Запись из хранилища -> состояние в памяти. true, если что-то изменилось. */
+  function adopt(record) {
+    const t = now();
+    if (record && typeof record.token === 'string' && Number.isFinite(record.expiresAt) && Number.isFinite(t) &&
+        t < record.expiresAt - expirySkewMs && record.expiresAt - t <= MAX_TOKEN_LIFETIME_SEC * 1_000) {
+      if (token === record.token && expiresAt === record.expiresAt) return false;
+      token = record.token;
+      expiresAt = record.expiresAt;
+      drive = record.drive === true;
+      expired = false;
+      return true;
+    }
+    if (token === null && expired === Boolean(record)) return false;
+    token = null;
+    expiresAt = 0;
+    drive = false;
+    expired = Boolean(record); // была сессия (истекла или отмечена истёкшей) -> «Продолжить»; null -> вышли
+    return true;
   }
 
   function currentState() {
@@ -153,12 +185,13 @@ export function createAuth({
       status,
       expiresAt: token !== null && isValid() ? expiresAt : null,
       scope: GOOGLE_SHEETS_SCOPE,
+      drive: token !== null && isValid() && drive,
     });
   }
 
   function emit() {
     const state = currentState();
-    if (lastEmitted && lastEmitted.status === state.status && lastEmitted.expiresAt === state.expiresAt) return;
+    if (lastEmitted && lastEmitted.status === state.status && lastEmitted.expiresAt === state.expiresAt && lastEmitted.drive === state.drive) return;
     lastEmitted = state;
     for (const listener of [...listeners]) {
       try { listener(state); } catch { /* ошибка подписчика не должна ломать вход и не логируется */ }
@@ -206,11 +239,15 @@ export function createAuth({
       settleFailure(request, new AuthError('SCOPE_NOT_GRANTED', 'Не выдано разрешение на Google Таблицы. Войдите снова и отметьте доступ к таблицам.'));
       return;
     }
+    let driveGranted = false;
+    try { driveGranted = gis.accounts.oauth2.hasGrantedAllScopes(response, DRIVE_APPDATA_SCOPE) === true; } catch { driveGranted = false; }
     if (request.timer !== null && clearTimeoutFn) clearTimeoutFn(request.timer);
     token = accessToken;
     expiresAt = nextExpiresAt;
+    drive = driveGranted;
     expired = false;
     pending = null;
+    persistCall('save', { token, expiresAt, drive });
     emit();
     request.resolve(currentState());
   }
@@ -244,13 +281,14 @@ export function createAuth({
     if (!tokenClient) {
       tokenClient = gis.accounts.oauth2.initTokenClient({
         client_id: clientId,
-        scope: GOOGLE_SHEETS_SCOPE,
+        scope: REQUESTED_SCOPES,
         callback: handleResponse,
         error_callback: handleClientError,
       });
     }
     if (pending !== request) return; // уже отменён (таймаут или выход)
-    tokenClient.requestAccessToken({ prompt });
+    const hint = persistCall('loadHint');
+    tokenClient.requestAccessToken(typeof hint === 'string' && hint ? { prompt, login_hint: hint } : { prompt });
   }
 
   /** Запросить токен. Параллельные вызовы делят один запрос. Возвращает состояние без токена. */
@@ -292,9 +330,15 @@ export function createAuth({
     const old = token;
     token = null;
     expiresAt = 0;
+    drive = false;
     expired = false;
+    persistCall('clear'); // стирает токен и адрес аккаунта на устройстве; другие вкладки выйдут по событию storage
     if (pending) settleFailure(pending, new AuthError('CANCELLED', 'Вход отменён выходом из аккаунта.'));
     emit();
+    if (old && !gis) {
+      // токен восстановлен из хранилища, а скрипт Google ещё не загружен: загрузить ради отзыва
+      try { const loaded = await loadGis(); if (loaded?.accounts?.oauth2) gis = loaded; } catch { /* отзыв по возможности */ }
+    }
     if (!old || typeof gis?.accounts?.oauth2?.revoke !== 'function') return { revoked: false };
     return new Promise((resolve) => {
       let done = false;
@@ -326,6 +370,22 @@ export function createAuth({
     return currentState();
   }
 
+  /** Запомнить адрес аккаунта для «Продолжить» без выбора аккаунта. */
+  function rememberAccount(email) {
+    return persistCall('saveHint', email) === true;
+  }
+
+  // W32: восстановление после обновления страницы и синхронизация с другими вкладками этого браузера.
+  if (persist) {
+    const restored = persistCall('load') ?? null;
+    adopt(restored);
+    if (restored && token === null) persistCall('markExpired'); // истёкший токен на устройстве не держим
+    persistCall('subscribe', (record) => {
+      if (pending) return; // идёт свой вход: его ответ сам запишет сессию
+      if (adopt(record)) emit();
+    });
+  }
+
   return Object.freeze({
     signIn,
     ensureToken,
@@ -334,6 +394,7 @@ export function createAuth({
     isSignedIn: () => getAccessToken() !== null,
     signOut,
     subscribe,
+    rememberAccount,
     scope: GOOGLE_SHEETS_SCOPE,
   });
 }

@@ -8,6 +8,7 @@
 // - Запись идёт через commitImport из js/import-commit.js (по умолчанию). Явный commitImport: null
 //   отключает запись: onConfirm не определён и кнопка подтверждения в разделе «Импорт» не включается.
 import { createSheetsApi } from './sheets-api.js';
+import { fetchAccountEmail } from './google-account.js';
 import { commitImport as defaultCommitImport } from './import-commit.js';
 import { loadPossibleDuplicates as loadPairs, resolvePossibleDuplicate } from './duplicate-review.js';
 import { loadRecentImports as loadImports, cancelImport as cancelImportRun } from './import-cancel.js';
@@ -28,6 +29,7 @@ export function createSheetsLink({
 } = {}) {
   if (!auth || typeof auth !== 'object') throw new TypeError('auth обязателен');
   let api = null;
+  const readToken = () => auth.getAccessToken(); // единственное место чтения токена
 
   /** Клиент Sheets. Ошибки настройки выбрасываются здесь, при первом обращении, а не при создании связки. */
   function getApi() {
@@ -37,7 +39,7 @@ export function createSheetsLink({
     if (typeof auth.getAccessToken !== 'function') throw new TypeError('auth.getAccessToken недоступен');
     const request = fetchImpl ?? globalThis.fetch?.bind(globalThis);
     if (typeof request !== 'function') throw new TypeError('fetch недоступен');
-    api = createApi({ spreadsheetId, getAccessToken: () => auth.getAccessToken(), fetchImpl: request });
+    api = createApi({ spreadsheetId, getAccessToken: readToken, fetchImpl: request });
     return api;
   }
 
@@ -56,5 +58,12 @@ export function createSheetsLink({
   const loadRecentImports = async () => loadImports(getApi());
   const cancelImport = async ({ importId }) => cancelImportRun({ sheetsApi: getApi(), importId, now: now() });
 
-  return Object.freeze({ config, getApi, loadTransactions, onConfirm, loadPossibleDuplicates, resolveDuplicate, loadRecentImports, cancelImport });
+  // W32: адрес аккаунта для «Продолжить» без выбора аккаунта. Ошибки не пробрасываются.
+  async function rememberAccount() {
+    if (typeof auth.rememberAccount !== 'function') return false;
+    const email = await fetchAccountEmail({ getAccessToken: readToken, fetchImpl: fetchImpl ?? globalThis.fetch?.bind(globalThis) });
+    return email ? auth.rememberAccount(email) : false;
+  }
+
+  return Object.freeze({ config, getApi, rememberAccount, loadTransactions, onConfirm, loadPossibleDuplicates, resolveDuplicate, loadRecentImports, cancelImport });
 }

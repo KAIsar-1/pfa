@@ -76,7 +76,7 @@ test('истечение: каркас тот же, в шапке «нужен �
   assert.equal(byClass(root, 'status-ok').attrs['aria-label'], 'Google: нужен повторный вход');
   const banner = main.find((n) => n.dataset?.mode === 'relogin');
   assert.ok(banner);
-  assert.match(textOf(banner), /Войдите в Google снова/);
+  assert.match(textOf(banner), /Продолжите работу/);
   auth.set('signed_in');
   assert.equal(main.find((n) => n.dataset?.mode === 'relogin'), null);
   assert.equal(byClass(root, 'status-ok').attrs['aria-label'], 'Google: подключён');
