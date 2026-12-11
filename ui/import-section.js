@@ -1084,7 +1084,7 @@ export function mountImportSection({
 
   return {
     /** Идёт запись импорта в таблицу (смену таблицы и перезагрузку в это время не делаем). */
-    isBusy: () => confirming,
+    isBusy: () => confirming || Boolean(recent?.isBusy()),
     destroy() {
       if (destroyed) return;
 

@@ -82,7 +82,9 @@ export async function loadPossibleDuplicates(sheetsApi) {
   const txById = byTransactionId(transactions);
   const pick = (id) => { const found = txById.get(text(id)); return found && found !== 'DUPLICATE_KEY' ? found : null; };
   return duplicates.rows
-    .filter(({ values }) => values.MatchMethod === POSSIBLE_MATCH_METHOD && values.Decision === 'Pending' && finished.has(text(values.ImportID)) && !cancelled.has(text(values.ExistingImportID)))
+    .filter(({ values }) => values.MatchMethod === POSSIBLE_MATCH_METHOD && values.Decision === 'Pending' && finished.has(text(values.ImportID)) && !cancelled.has(text(values.ExistingImportID)) &&
+      // Ревью QUEUE-13, 3: существующая операция уже исключена (отмена её импорта начата) — пара не нужна.
+      pick(values.ExistingTransactionID)?.Status !== 'Archived')
     .map(({ values }) => ({
       duplicateCheckId: text(values.DuplicateCheckID),
       importId: text(values.ImportID),
@@ -201,6 +203,12 @@ async function resolveUnlocked({ sheetsApi, duplicateCheckId, decision, now = ne
     }
     if ((await cancelledImports(sheetsApi)).has(text(pair.ExistingImportID))) {
       throw new DuplicateReviewError('EXISTING_CANCELLED', 'Импорт второй операции этой пары отменён: решение больше не нужно. Обновите список.');
+    }
+    if (decision === 'Duplicate') {
+      const existing = (await sheetsApi.readSheet('Transactions')).rows.find(({ values }) => text(values.TransactionID) === text(pair.ExistingTransactionID));
+      if (existing?.values.Status === 'Archived') {
+        throw new DuplicateReviewError('EXISTING_ARCHIVED', 'Вторая операция этой пары уже исключена: исключать новую нельзя. Обновите список.');
+      }
     }
     let archived = false;
     if (decision === 'NotDuplicate') await assertNotArchived(sheetsApi, text(pair.DraftID));

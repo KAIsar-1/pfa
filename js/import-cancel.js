@@ -35,6 +35,7 @@ export const cancelReason = (importId) => `Отмена импорта ${importI
 function describe({ log, transactions, duplicates, changeLog }) {
   const statusById = new Map(log.rows.map(({ values }) => [text(values.ImportID), text(values.ImportStatus)]));
   const logById = new Map(log.rows.map(({ values }) => [text(values.ImportID), values]));
+  const archivedIds = new Set(transactions.rows.filter(({ values }) => values.Status === 'Archived').map(({ values }) => text(values.TransactionID)));
   const label = (values) => [text(values?.Filename) || 'без имени файла', text(values?.ImportDate).slice(0, 10)].filter(Boolean).join(', ');
   return log.rows
     .filter(({ values }) => LISTED.has(text(values.ImportStatus)))
@@ -47,10 +48,17 @@ function describe({ log, transactions, duplicates, changeLog }) {
       const cancelPending = FINISHED.has(status) && changeLog.rows.some((row) => text(row.values.Reason) === cancelReason(importId));
       let block = null;
       if (FINISHED.has(status)) {
+        // Ревью QUEUE-13, 1: незавершённый импорт того же счёта мог уже пропустить операции как дубли этого,
+        // а записи ImportDuplicates ещё не сделать. Пока он не доведён до конца, отмена запрещена.
+        const processing = log.rows.find(({ values: other }) => text(other.ImportStatus) === 'Processing' &&
+          text(other.ImportID) !== importId && text(other.Bank) === text(values.Bank) && text(other.AccountID) === text(values.AccountID));
+        // Ревью QUEUE-13, 2: пара Composite, чья новая операция уже Archived, — решение «Дубликат» начато.
         const dependent = duplicates.rows.find(({ values: pair }) => text(pair.ExistingImportID) === importId &&
           text(pair.ImportID) !== importId && !INACTIVE.has(statusById.get(text(pair.ImportID)) ?? '') &&
-          (pair.MatchMethod !== 'Composite' || pair.Decision === 'Duplicate'));
-        if (dependent) {
+          (pair.MatchMethod !== 'Composite' || pair.Decision === 'Duplicate' || archivedIds.has(text(pair.DraftID))));
+        if (processing) {
+          block = { code: 'IMPORT_IN_PROGRESS', message: `Импорт по этому счёту не завершён (${label(processing.values)}). Сначала доведите его до конца повторной загрузкой файла.` };
+        } else if (dependent) {
           block = { code: 'LATER_IMPORT_DEPENDS', message: `Более поздний импорт (${label(logById.get(text(dependent.values.ImportID)))}) не записал операции как дубли операций этого импорта. Сначала отмените его.` };
         } else if (confirmed.some((row) => text(row.values.TransferID).trim())) {
           block = { code: 'TRANSFER_LINKED', message: 'Операция этого импорта связана с переводом. Сначала снимите связь в таблице.' };
@@ -149,8 +157,11 @@ async function cancelUnlocked({ sheetsApi, importId, now = new Date() } = {}) {
       try {
         await sheetsApi.appendRowsBatch('ChangeLog', events);
       } catch (error) {
-        // Параллельная попытка уже дописала эти события: продолжаем по фактическому состоянию.
         if (error?.code !== 'DUPLICATE_KEY') throw error;
+        // Параллельная попытка дописала часть событий: перечитываем и дописываем только недостающие.
+        const fresh = new Set((await sheetsApi.readSheet('ChangeLog')).rows.map(({ values }) => text(values.ChangeID)));
+        const missing = events.filter((event) => !fresh.has(event.ChangeID));
+        if (missing.length) await sheetsApi.appendRowsBatch('ChangeLog', missing);
       }
     }
 

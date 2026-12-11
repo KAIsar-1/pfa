@@ -77,7 +77,7 @@ test('W28: cancelImportLog переводит только завершённы�
 });
 
 test('W29: список — новые сверху, только завершённые и отменённые, с числом операций', async () => {
-  const { sheetsApi } = setup({ importLog: [logRow('IMP-A'), logRow('IMP-P', 'Processing'), logRow('IMP-S', 'Superseded'), logRow('IMP-C', 'Cancelled'), logRow('IMP-X', 'CompletedWithWarnings')] });
+  const { sheetsApi } = setup({ importLog: [logRow('IMP-A'), logRow('IMP-P', 'Processing', { AccountID: 'ACC-9' }), logRow('IMP-S', 'Superseded'), logRow('IMP-C', 'Cancelled'), logRow('IMP-X', 'CompletedWithWarnings')] });
   const list = await loadRecentImports(sheetsApi);
   assert.deepEqual(list.map((item) => item.importId), ['IMP-X', 'IMP-C', 'IMP-A']);
   const a = list.find((item) => item.importId === 'IMP-A');
@@ -191,4 +191,49 @@ test('W30: пары с операцией отменённого импорта 
   });
   assert.deepEqual(await loadPossibleDuplicates(sheetsApi), []);
   await assert.rejects(resolvePossibleDuplicate({ sheetsApi, duplicateCheckId: 'D1', decision: 'Duplicate', now: NOW, locks: null }), { code: 'EXISTING_CANCELLED' });
+});
+
+test('ревью 1: незавершённый импорт того же счёта запрещает отмену', async () => {
+  const { sheetsApi, server } = setup({ importLog: [logRow('IMP-A'), logRow('IMP-B', 'Processing')], transactions: [tx('A1', 'IMP-A'), tx('B2', 'IMP-B')] });
+  const a = (await loadRecentImports(sheetsApi)).find((item) => item.importId === 'IMP-A');
+  assert.equal(a.canCancel, false);
+  assert.equal(a.block.code, 'IMPORT_IN_PROGRESS');
+  await assert.rejects(cancelImport({ sheetsApi, importId: 'IMP-A', now: NOW, locks: null }), { code: 'IMPORT_IN_PROGRESS' });
+  assert.equal(server.writes().length, 0);
+  // Незавершённый импорт другого счёта не мешает.
+  const other = setup({ importLog: [logRow('IMP-A'), logRow('IMP-B', 'Processing', { AccountID: 'ACC-2' })] });
+  assert.equal((await loadRecentImports(other.sheetsApi)).find((item) => item.importId === 'IMP-A').canCancel, true);
+});
+
+test('ревью 2: начатое решение «Дубликат» (новая операция уже Archived) запрещает отмену', async () => {
+  const { sheetsApi } = setup({
+    importLog: [logRow('IMP-A'), logRow('IMP-B')],
+    transactions: [tx('A1', 'IMP-A'), tx('B1', 'IMP-B', { Status: 'Archived' })],
+    duplicates: [pair('D1', { MatchMethod: 'Composite' })],
+  });
+  const a = (await loadRecentImports(sheetsApi)).find((item) => item.importId === 'IMP-A');
+  assert.equal(a.block?.code, 'LATER_IMPORT_DEPENDS');
+});
+
+test('ревью 3: пара с уже исключённой существующей операцией скрыта, «Дубликат» по ней запрещён', async () => {
+  const { sheetsApi, statusOf } = setup({
+    importLog: [logRow('IMP-A'), logRow('IMP-B')],
+    transactions: [tx('A1', 'IMP-A', { Status: 'Archived' }), tx('B1', 'IMP-B')],
+    duplicates: [pair('D1', { MatchMethod: 'Composite' })],
+  });
+  assert.deepEqual(await loadPossibleDuplicates(sheetsApi), []);
+  await assert.rejects(resolvePossibleDuplicate({ sheetsApi, duplicateCheckId: 'D1', decision: 'Duplicate', now: NOW, locks: null }), { code: 'EXISTING_ARCHIVED' });
+  assert.equal(statusOf('B1'), 'Confirmed');
+});
+
+test('ревью 5: часть событий уже записана — дописываются только недостающие', async () => {
+  const { sheetsApi, grid, col } = setup();
+  const first = setup();
+  await cancelImport({ sheetsApi: first.sheetsApi, importId: 'IMP-A', now: NOW, locks: null });
+  const oneEvent = first.grid('ChangeLog')[1];
+  grid('ChangeLog').push([...oneEvent]);
+  await cancelImport({ sheetsApi, importId: 'IMP-A', now: NOW, locks: null });
+  const ids = grid('ChangeLog').slice(1).map((row) => row[col('ChangeLog', 'ChangeID')]);
+  assert.equal(ids.length, 2);
+  assert.equal(new Set(ids).size, 2);
 });

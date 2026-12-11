@@ -183,5 +183,5 @@ export function mountRecentImports({ root, documentRef = document, loadRecentImp
   }
 
   if (autoload) reload();
-  return Object.freeze({ reload, destroy });
+  return Object.freeze({ reload, destroy, isBusy: () => inFlight.size > 0 });
 }
