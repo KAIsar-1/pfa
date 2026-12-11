@@ -83,7 +83,7 @@ export function createDriveSettings({ getAccessToken, fetchImpl, origin, now = (
     if (status === 403) {
       let reason = '';
       try { reason = (await response.json())?.error?.errors?.[0]?.reason ?? ''; } catch { /* тело не JSON */ }
-      throw fail(/rateLimit|userRateLimit/i.test(reason) ? 'rate-limit' : 'denied', status);
+      throw fail(/rateLimit|userRateLimit|dailyLimitExceeded|quotaExceeded/i.test(reason) ? 'rate-limit' : 'denied', status);
     }
     throw fail('unavailable', Number.isFinite(status) ? status : null);
   }
@@ -127,10 +127,20 @@ export function createDriveSettings({ getAccessToken, fetchImpl, origin, now = (
     return { spreadsheetId: settings.tables[origin]?.spreadsheetId ?? null, fileId, settings };
   }
 
-  /** Записать ID для этого сайта, сохранив записи других адресов. Повреждённый файл не перезаписывается. */
-  async function write(spreadsheetId) {
+  /**
+   * Записать ID для этого сайта, сохранив записи других адресов. Повреждённый файл не перезаписывается,
+   * кроме явного repair (пользователь сам выбрал таблицу): тогда файл заменяется новой записью.
+   */
+  async function write(spreadsheetId, { repair = false } = {}) {
     if (typeof spreadsheetId !== 'string' || !ID_PATTERN.test(spreadsheetId)) throw new TypeError('неверный ID таблицы');
-    const current = await read();
+    let current;
+    try {
+      current = await read();
+    } catch (error) {
+      if (!repair || error?.kind !== 'invalid') throw error;
+      const fileId = await findFile();
+      current = { spreadsheetId: null, fileId, settings: { version: 1, tables: {} } };
+    }
     if (current.spreadsheetId === spreadsheetId) return { written: false, fileId: current.fileId };
     const settings = { version: 1, tables: { ...current.settings.tables, [origin]: { spreadsheetId, savedAt: now().toISOString() } } };
     const content = JSON.stringify(settings);

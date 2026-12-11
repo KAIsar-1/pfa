@@ -269,7 +269,7 @@ export function createSheetCheck({
   auth, config = resolveConfig(), createApi = defaultCreateApi, now = () => new Date(), onChange = () => {}, applicationVersion = '',
   onSpreadsheetSaved = defaultOnSpreadsheetSaved, onSpreadsheetForgotten = defaultOnSpreadsheetForgotten, isBusy = () => false,
   hasStoredSpreadsheet = () => readStoredSpreadsheetId() !== null, tableSync = null,
-  rememberCreated = markTableCreated, takeCreatedNotice = takeTableCreatedNotice,
+  rememberCreated = markTableCreated, takeCreatedNotice = takeTableCreatedNotice, storeLocal = storeSpreadsheetId,
 } = {}) {
   if (!auth || typeof auth.getState !== 'function' || typeof auth.subscribe !== 'function') throw new TypeError('auth с getState() и subscribe() обязателен');
   let state = Object.freeze({ phase: 'idle', checkedAt: null });
@@ -331,6 +331,11 @@ export function createSheetCheck({
     }
   }
 
+  /** Созданная таблица не должна потеряться (иначе следующий вход создаст ещё одну). */
+  function keepLocal(id) {
+    try { storeLocal(id); } catch { /* сохранит onSpreadsheetSaved или перенос при следующем входе */ }
+  }
+
   /** W34: Диск прочитан, таблицы нет ни там, ни в браузере — создать новую со всеми листами. */
   async function createNewTable(run) {
     set({ phase: 'creating' });
@@ -338,6 +343,7 @@ export function createSheetCheck({
     try {
       result = await tableSync.createTable({ applicationVersion });
     } catch (error) {
+      if (error?.stage === 'init' && error.spreadsheetId) keepLocal(error.spreadsheetId);
       if (run !== generation) return;
       if (error?.stage === 'init' && error.spreadsheetId) {
         // Таблица есть (и, скорее всего, записана на Диск): работаем с ней, подготовку листов можно повторить.
@@ -348,6 +354,7 @@ export function createSheetCheck({
       set({ phase: 'create-failed' });
       return;
     }
+    if (result?.action === 'created') keepLocal(result.id);
     if (run !== generation) return;
     const id = result?.action === 'created' ? result.id : result?.action === 'adopt' ? result.id : null;
     if (!id) { synced = false; set({ phase: 'idle' }); await check(); return; }

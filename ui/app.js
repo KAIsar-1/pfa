@@ -191,6 +191,8 @@ export function startApp({
 
   function onSheetState(state) {
     tableReady = nextTableReady(tableReady, state);
+    // Только что созданную таблицу показываем в «Настройках» (сообщение о создании), а не уходим в «Импорт».
+    if (state.phase === 'ready' && state.created) autoImport = false;
     if (tableReady && autoImport) { autoImport = false; if (requested === 'connection') requested = 'import'; }
     renderSheetLink();
     applySection();
@@ -335,6 +337,7 @@ export function startApp({
 
   function update(state) {
     if (state.status === 'signed_in') { everSignedIn = true; rememberAccount(); }
+    else if (state.status === 'signed_out') accountAsked = false;
     const screen = pickScreen(state.status, everSignedIn);
     const nextBase = screen === 'login' ? 'login' : 'shell';
     if (nextBase !== base) {

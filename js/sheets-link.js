@@ -13,7 +13,7 @@ import { createTableSync } from './table-sync.js';
 import { commitImport as defaultCommitImport } from './import-commit.js';
 import { loadPossibleDuplicates as loadPairs, resolvePossibleDuplicate } from './duplicate-review.js';
 import { loadRecentImports as loadImports, cancelImport as cancelImportRun } from './import-cancel.js';
-import { resolveConfig } from './spreadsheet-setting.js';
+import { resolveConfig, readStoredSpreadsheetId, storeSpreadsheetId } from './spreadsheet-setting.js';
 
 /**
  * @param {Object} deps
@@ -73,7 +73,8 @@ export function createSheetsLink({
     getAccessToken: readToken,
     fetchImpl: (...args) => (fetchImpl ?? globalThis.fetch?.bind(globalThis))(...args),
     origin: typeof origin === 'string' ? origin : 'http://localhost',
-    readLocal: () => config?.SPREADSHEET_ID ?? null,
+    readLocal: () => readStoredSpreadsheetId() ?? config?.SPREADSHEET_ID ?? null, // заново при каждом вызове: соседняя вкладка могла сохранить
+    storeLocal: (id) => storeSpreadsheetId(id),
   });
 
   return Object.freeze({ config, getApi, rememberAccount, tableSync, loadTransactions, onConfirm, loadPossibleDuplicates, resolveDuplicate, loadRecentImports, cancelImport });

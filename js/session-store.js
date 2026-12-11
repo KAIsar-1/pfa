@@ -41,7 +41,14 @@ export function createSessionStore({ storage = defaultStorage(), windowRef = glo
     save({ token, expiresAt, drive = false }) {
       return write(SESSION_KEY, JSON.stringify({ v: 1, token, expiresAt, drive: drive === true }));
     },
-    markExpired: () => write(SESSION_KEY, JSON.stringify({ v: 1, expired: true })),
+    /** Отметить истечение. С expectedToken — только если в хранилище всё ещё этот токен (не затереть соседнюю вкладку). */
+    markExpired(expectedToken) {
+      if (typeof expectedToken === 'string') {
+        const current = parseRecord(read(SESSION_KEY));
+        if (current && current.token !== undefined && current.token !== expectedToken) return false;
+      }
+      return write(SESSION_KEY, JSON.stringify({ v: 1, expired: true }));
+    },
     clear() { remove(SESSION_KEY); remove(ACCOUNT_KEY); },
     loadHint() {
       const value = read(ACCOUNT_KEY);

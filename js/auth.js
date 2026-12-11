@@ -147,11 +147,12 @@ export function createAuth({
 
   function purgeIfExpired() {
     if (token !== null && !isValid()) {
+      const old = token;
       token = null;
       expiresAt = 0;
       drive = false;
       expired = true;
-      persistCall('markExpired');
+      persistCall('markExpired', old);
       emit();
     }
   }

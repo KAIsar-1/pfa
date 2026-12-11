@@ -29,7 +29,7 @@ export class TableCreateError extends Error {
 
 export function createTableSync({
   auth, getAccessToken, fetchImpl, origin, readLocal, now = () => new Date(),
-  locks = globalThis.navigator?.locks ?? null, createApi = createSheetsApi,
+  locks = globalThis.navigator?.locks ?? null, createApi = createSheetsApi, storeLocal = () => false,
 } = {}) {
   if (!auth || typeof auth.getState !== 'function') throw new TypeError('auth обязателен');
   if (typeof readLocal !== 'function') throw new TypeError('readLocal обязателен');
@@ -58,6 +58,8 @@ export function createTableSync({
     }
     if (remote.spreadsheetId) return { action: 'adopt', id: remote.spreadsheetId };
     if (localId) {
+      // Таблица браузера могла остаться от другого аккаунта: переносим только доступную этому аккаунту.
+      if (!(await canOpen(localId))) return { action: 'local', note: 'not-migrated' };
       try {
         await getDrive().write(localId);
         return { action: 'migrated' };
@@ -71,8 +73,22 @@ export function createTableSync({
   /** Записать выбранную таблицу на Диск. Без разрешения на Диск -> {saved:false}; ошибки Диска пробрасываются. */
   async function save(id) {
     if (!driveGranted()) return { saved: false };
-    await getDrive().write(id);
+    await getDrive().write(id, { repair: true }); // явный выбор пользователя может заменить повреждённый файл
     return { saved: true };
+  }
+
+  /** Есть ли у текущего аккаунта доступ к таблице (только чтение метаданных). Ошибка связи -> false. */
+  async function canOpen(id) {
+    const token = getAccessToken();
+    if (!token) return false;
+    try {
+      const response = await fetchImpl(`${SHEETS_CREATE_URL}/${encodeURIComponent(id)}?fields=spreadsheetId`, {
+        headers: { Authorization: `Bearer ${token}` }, cache: 'no-store', referrerPolicy: 'no-referrer',
+      });
+      return Boolean(response?.ok);
+    } catch {
+      return false;
+    }
   }
 
   async function postCreate() {
@@ -110,6 +126,8 @@ export function createTableSync({
       const again = await run();
       if (again.action !== 'none') return again;
       const id = await postCreate();
+      // В браузер — сразу и под блокировкой: соседняя вкладка после неё увидит таблицу, даже если Диск не записался.
+      try { storeLocal(id); } catch { /* не удалось: останется запись на Диске */ }
       let driveSaved = true;
       try { await getDrive().write(id); } catch { driveSaved = false; }
       try {

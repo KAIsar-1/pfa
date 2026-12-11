@@ -16,7 +16,7 @@ const tick = () => new Promise((resolve) => setImmediate(resolve));
 const settle = async () => { for (let i = 0; i < 30; i += 1) await tick(); };
 
 /** Имитация Drive v3 для appDataFolder: list, get alt=media, multipart create, media PATCH. */
-function fakeDrive({ files = [], fail = null } = {}) {
+function fakeDrive({ files = [], fail = null, sheetAccess = true } = {}) {
   const store = files.map((file, index) => ({ id: file.id ?? `file${index}abcdefgh`, content: file.content }));
   const log = [];
   let created = 0;
@@ -29,6 +29,9 @@ function fakeDrive({ files = [], fail = null } = {}) {
       if (outcome) return { ok: false, status: outcome.status, json: async () => outcome.body ?? {} };
     }
     const u = new URL(url);
+    if (method === 'GET' && u.href.startsWith('https://sheets.googleapis.com/v4/spreadsheets/')) {
+      return sheetAccess ? { ok: true, status: 200, json: async () => ({}) } : { ok: false, status: 403, json: async () => ({}) };
+    }
     if (method === 'GET' && u.href.startsWith(`${DRIVE_FILES_URL}?`)) {
       assert.equal(u.searchParams.get('spaces'), 'appDataFolder');
       return { ok: true, status: 200, json: async () => ({ files: store.map((f) => ({ id: f.id })) }) };
@@ -248,7 +251,7 @@ function driveAndSheets({ files = [], createFails = false, driveWriteFails = fal
   const drive = fakeDrive({ files, fail: driveWriteFails ? ({ method }) => (method === 'GET' ? null : { status: 500 }) : null });
   const creates = [];
   async function fetchImpl(url, init = {}) {
-    if (url.startsWith(SHEETS_CREATE_URL)) {
+    if (init.method === 'POST' && url.startsWith(`${SHEETS_CREATE_URL}?`)) {
       creates.push(JSON.parse(init.body));
       if (createFails) throw new TypeError('network');
       return { ok: true, status: 200, json: async () => ({ spreadsheetId: creates.length === 1 ? ID_A : ID_B }) };
@@ -368,4 +371,77 @@ test('W34: экран — сбой создания -> «Повторить» з
   await settle();
   assert.deepEqual(init.saved, [ID_A]);
   assert.deepEqual(init.created, []);
+});
+
+// ---------- исправления по ревью QUEUE-14 ----------
+
+import { createSessionStore, SESSION_KEY } from '../js/session-store.js';
+
+test('ревью 3: таблица браузера без доступа у этого аккаунта на Диск не переносится', async () => {
+  const server = fakeDrive({ sheetAccess: false });
+  assert.deepEqual(await syncFor({ server, local: ID_A }).run(), { action: 'local', note: 'not-migrated' });
+  assert.equal(server.log.filter((c) => c.method !== 'GET').length, 0);
+});
+
+test('ревью 1: внутри блокировки виден ID, сохранённый соседней вкладкой -> вторая таблица не создаётся', async () => {
+  const server = driveAndSheets({ driveWriteFails: true });
+  const locks = fakeLocks();
+  let stored = null; // общий localStorage двух вкладок
+  const auth = { getState: () => ({ status: 'signed_in', drive: true }) };
+  const make = () => createTableSync({ auth, getAccessToken: () => TOKEN, fetchImpl: server.fetchImpl, origin: SITE, readLocal: () => stored, locks, storeLocal: (id) => { stored = id; },
+    createApi: () => ({ initializeSheets: async () => ({ status: 'READY' }) }) });
+  const first = make().createTable();
+  const second = make().createTable();
+  const [a, b] = await Promise.all([first, second]);
+  assert.equal(a.action, 'created');
+  assert.notEqual(b.action, 'created');
+  assert.equal(server.creates.length, 1);
+});
+
+test('ревью 6: явная смена таблицы заменяет повреждённый файл; перенос — нет', async () => {
+  const server = fakeDrive({ files: [{ content: '{' }] });
+  assert.equal((await syncFor({ server, local: ID_A }).run()).note, 'drive-error');
+  assert.equal(server.store[0].content, '{');
+  assert.deepEqual(await syncFor({ server, local: null }).save(ID_B), { saved: true });
+  assert.equal(JSON.parse(server.store[0].content).tables[SITE].spreadsheetId, ID_B);
+});
+
+test('ревью 7: 403 с dailyLimitExceeded или quotaExceeded — это лимит, а не отказ', async () => {
+  for (const reason of ['dailyLimitExceeded', 'quotaExceeded']) {
+    const server = fakeDrive({ fail: () => ({ status: 403, body: { error: { errors: [{ reason }] } } }) });
+    await assert.rejects(driveFor(server).read(), (e) => e.kind === 'rate-limit');
+  }
+});
+
+test('ревью 5: отметка «истёк» не затирает новый токен соседней вкладки', () => {
+  const map = new Map();
+  const storage = { getItem: (k) => map.get(k) ?? null, setItem: (k, v) => map.set(k, v), removeItem: (k) => map.delete(k) };
+  const store = createSessionStore({ storage, windowRef: null });
+  store.save({ token: 'new-token', expiresAt: 9e12, drive: true });
+  assert.equal(store.markExpired('old-token'), false);
+  assert.equal(store.load().token, 'new-token');
+  assert.equal(store.markExpired('new-token'), true);
+  assert.deepEqual(JSON.parse(map.get(SESSION_KEY)), { v: 1, expired: true });
+});
+
+test('ревью 4: созданная таблица запоминается в браузере, даже если вход сменился во время создания', async () => {
+  const kept = [];
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  const tableSync = { run: async () => ({ action: 'none' }), save: async () => ({}), isDriveGranted: () => true,
+    createTable: async () => { await gate; return { action: 'created', id: ID_A, driveSaved: false }; } };
+  const listeners = new Set();
+  let status = 'signed_in';
+  const auth = { getState: () => ({ status, drive: true }), subscribe(l) { listeners.add(l); return () => listeners.delete(l); }, signIn: async () => {} };
+  const saved = [];
+  const controller = createSheetCheck({ auth, config: { SPREADSHEET_ID: '' }, tableSync, createApi: () => ({}),
+    onSpreadsheetSaved: (id) => { saved.push(id); return true; }, storeLocal: (id) => { kept.push(id); return true; }, rememberCreated: () => {}, takeCreatedNotice: () => false });
+  controller.start();
+  await settle();
+  status = 'signed_out';
+  for (const l of [...listeners]) l({ status });
+  release();
+  await settle();
+  assert.deepEqual(kept, [ID_A]);
+  assert.deepEqual(saved, [], 'страница не перезагружается после выхода');
 });
