@@ -1224,3 +1224,22 @@ test('W20: неподходящее значение в ячейке -> текс
   assert.equal(button.disabled, true);
   api.destroy();
 });
+
+test('W26: неожиданная ошибка без кода показывается фиксированным текстом, без error.message', async () => {
+  for (const failure of [new Error(SERVER_TEXT), new TypeError(SERVER_TEXT), Object.assign(new Error(SERVER_TEXT), { code: 'NOT_A_KNOWN_CODE' })]) {
+    const { root, api } = await confirmWith(async () => { throw failure; });
+    assert.match(root.textContentDeep, /Не удалось выполнить импорт\. Результат записи не подтверждён\./);
+    assert.ok(!root.textContentDeep.includes(SERVER_TEXT));
+    assert.ok(!root.textContentDeep.includes('ya29'));
+    api.destroy();
+  }
+});
+
+test('W26: в суффикс кода попадают только имена; текст с пробелами, разметкой или данными отбрасывается', async () => {
+  const { root, api } = await confirmWith(failWith('BLOCKED', {
+    recoverable: false, reason: '<img src=x onerror=alert(1)>', sheetName: 'Transactions; DROP', column: 'Amount 100500', columns: ['Comment', '777 999 XYZ'],
+  }));
+  assert.match(root.textContentDeep, /Импорт остановлен: в данных выписки или в таблице есть ошибка/);
+  for (const leaked of ['<img', 'onerror', 'DROP', '100500', '777 999', 'XYZ']) assert.ok(!root.textContentDeep.includes(leaked), leaked);
+  api.destroy();
+});
