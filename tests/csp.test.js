@@ -46,5 +46,4 @@ test('index.html: сеть только к Google Sheets и входу Google; �
 test('index.html: адрес входа Google в CSP совпадает с тем, что грузит js/auth.js', async () => {
   const { GIS_SCRIPT_URL } = await import('../js/auth.js');
   assert.ok(csp('index.html')['script-src'].includes(GIS_SCRIPT_URL));
-  assert.ok(root);
 });

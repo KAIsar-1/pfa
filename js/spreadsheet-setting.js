@@ -13,7 +13,8 @@ export const STORAGE_KEY = 'pfa.spreadsheetId';
 
 // ID Google Таблицы: буквы, цифры, «-» и «_». У настоящих таблиц около 44 символов.
 const ID_PATTERN = /^[A-Za-z0-9_-]{25,128}$/;
-const URL_PATTERN = /^https:\/\/docs\.google\.com\/spreadsheets\/(?:u\/\d+\/)?d\/([A-Za-z0-9_-]+)(?:[/?#].*)?$/;
+// Схема https:// можно не вставлять; регистр схемы и хоста не важен; ссылки Workspace /a/<домен>/ тоже подходят.
+const URL_PATTERN = /^(?:https:\/\/)?docs\.google\.com\/(?:a\/[A-Za-z0-9.-]+\/)?spreadsheets\/(?:u\/\d+\/)?d\/([A-Za-z0-9_-]+)(?:[/?#].*)?$/i;
 
 export const isPlaceholder = (value) => typeof value !== 'string' || !value.trim() || value.trim().startsWith('REPLACE_WITH_');
 
@@ -47,6 +48,16 @@ export function storeSpreadsheetId(id, storage = defaultStorage()) {
   try {
     storage.setItem(STORAGE_KEY, id);
     return storage.getItem(STORAGE_KEY) === id;
+  } catch {
+    return false;
+  }
+}
+
+/** Убирает сохранённый на этом устройстве ID. Возвращает true, если его больше нет. */
+export function clearStoredSpreadsheetId(storage = defaultStorage()) {
+  try {
+    storage.removeItem(STORAGE_KEY);
+    return storage.getItem(STORAGE_KEY) === null;
   } catch {
     return false;
   }

@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  STORAGE_KEY, parseSpreadsheetInput, readStoredSpreadsheetId, storeSpreadsheetId, resolveSpreadsheetId, resolveConfig, missingSiteConfig, isPlaceholder,
+  STORAGE_KEY, clearStoredSpreadsheetId, parseSpreadsheetInput, readStoredSpreadsheetId, storeSpreadsheetId, resolveSpreadsheetId, resolveConfig, missingSiteConfig, isPlaceholder,
 } from '../js/spreadsheet-setting.js';
 
 const ID = '1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789-_AbCdE';
@@ -20,6 +20,9 @@ test('ссылка на таблицу или сам ID -> ID', () => {
     `https://docs.google.com/spreadsheets/d/${ID}/edit#gid=0`,
     `https://docs.google.com/spreadsheets/d/${ID}/edit?usp=sharing`,
     `https://docs.google.com/spreadsheets/u/1/d/${ID}/edit`,
+    `docs.google.com/spreadsheets/d/${ID}/edit`,
+    `HTTPS://DOCS.GOOGLE.COM/spreadsheets/d/${ID}/edit`,
+    `https://docs.google.com/a/example.kz/spreadsheets/d/${ID}/edit`,
   ]) assert.equal(parseSpreadsheetInput(input), ID, input);
 });
 
@@ -43,6 +46,15 @@ test('сохранение и чтение на устройстве; испор
   assert.throws(() => storeSpreadsheetId('https://docs.google.com/spreadsheets/d/' + ID, storage), TypeError, 'хранится только ID');
   assert.equal(readStoredSpreadsheetId(memoryStorage({ [STORAGE_KEY]: 'не ID' })), null);
   assert.equal(readStoredSpreadsheetId(memoryStorage({ [STORAGE_KEY]: ` ${ID}` })), null);
+});
+
+test('«Забыть»: ID убирается с устройства', () => {
+  const storage = memoryStorage({ [STORAGE_KEY]: ID, other: 'x' });
+  assert.equal(clearStoredSpreadsheetId(storage), true);
+  assert.equal(readStoredSpreadsheetId(storage), null);
+  assert.equal(storage.data.get('other'), 'x', 'чужие ключи не трогаются');
+  assert.equal(clearStoredSpreadsheetId({ removeItem() { throw new Error('denied'); } }), false);
+  assert.equal(clearStoredSpreadsheetId(null), false);
 });
 
 test('хранилище недоступно или бросает — без исключений наружу', () => {

@@ -62,6 +62,7 @@ test('запись в Google Таблицу только литералами: R
 });
 
 test('сеть только к Google: в исходниках нет других адресов https://', () => {
+  // www.googleapis.com — только строка scope OAuth в js/auth.js, запросов туда нет (CSP их и не разрешает).
   // docs.google.com — только образец ссылки в поле «Ссылка на Google Таблицу» (W27), запросов туда нет.
   const allowed = new Set(['https://sheets.googleapis.com', 'https://www.googleapis.com', 'https://accounts.google.com', 'https://docs.google.com']);
   const found = [];

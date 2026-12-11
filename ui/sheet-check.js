@@ -9,12 +9,12 @@
 //  - подтверждение не переживает смену сессии, отмену, выход, ошибку: после них всё начинается с чтения;
 //  - ошибки показываются своими текстами; текст ответа сервера и токен в интерфейс не попадают.
 import { createSheetsApi, SHEET_ORDER, SHEET_SCHEMAS } from '../js/sheets-api.js';
-import { resolveConfig, parseSpreadsheetInput, storeSpreadsheetId } from '../js/spreadsheet-setting.js';
+import { resolveConfig, parseSpreadsheetInput, storeSpreadsheetId, readStoredSpreadsheetId, clearStoredSpreadsheetId } from '../js/spreadsheet-setting.js';
 import { createIcon } from './icons.js';
 
 export const ACTION = Object.freeze({
   CHECK: 'check', PREPARE: 'prepare', CONFIRM: 'confirm', CANCEL: 'cancel', SIGN_IN: 'sign-in', NONE: 'none',
-  CHOOSE: 'choose', SAVE: 'save', CANCEL_CHOOSE: 'cancel-choose',
+  CHOOSE: 'choose', SAVE: 'save', CANCEL_CHOOSE: 'cancel-choose', FORGET: 'forget',
 });
 
 // Тексты. ВАЖНО: часть формулировок взята из ТЗ 1.3 §26.11 и спецификации §4.5/§8.8, заголовок «Таблица не
@@ -37,12 +37,12 @@ const TEXTS = {
   initFailed: { tone: 'err', tag: 'Ошибка создания', icon: 'server', title: 'Листы созданы не полностью', text: 'Создание остановилось. Ничего не удалялось. Проверьте таблицу: повторное создание возможно только после нового подтверждения.' },
   initBlocked: { tone: 'err', tag: 'Создание остановлено', icon: 'denied', title: 'Создание листов остановлено', text: 'Структура таблицы не подходит для автоматического создания. Данные не удалялись и не переименовывались. Проверьте таблицу.' },
   choose: { tone: 'wn', tag: 'Таблица', icon: 'table', title: 'Подключите Google Таблицу', text: 'Вставьте ссылку на свою Google Таблицу из адресной строки браузера. Ссылка хранится только в этом браузере: на сайт и в код приложения она не попадает. На другом устройстве её нужно вставить ещё раз.' },
-  config: { tone: 'wn', tag: 'Настройка', icon: 'table', title: 'Приложение не настроено', text: 'Не задана таблица для подключения. Обратитесь к владельцу приложения.' },
 };
 const CHOOSE_FIELD = Object.freeze({ label: 'Ссылка на Google Таблицу', placeholder: 'https://docs.google.com/spreadsheets/d/…' });
 const CHOOSE_ERRORS = Object.freeze({
+  busy: 'Сейчас идёт запись импорта. Дождитесь её окончания и повторите.',
   invalid: 'Это не похоже на ссылку на Google Таблицу. Скопируйте адрес таблицы целиком из адресной строки.',
-  storage: 'Браузер не дал сохранить ссылку (возможно, запрещено хранение данных сайта). Разрешите его и повторите.',
+  storage: 'Браузер не дал сохранить или убрать ссылку (возможно, запрещено хранение данных сайта). Разрешите его и повторите.',
 });
 const AFTER_WRITE_NOTE = ' Часть листов могла быть уже создана: проверьте таблицу.';
 
@@ -138,7 +138,6 @@ const ERROR_CARDS = {
   'init-unknown': [TEXTS.initUnknown, [button('Проверить таблицу', ACTION.CHECK, 'primary')]],
   'init-failed': [TEXTS.initFailed, [button('Проверить таблицу', ACTION.CHECK, 'primary')]],
   'init-blocked': [TEXTS.initBlocked, [button('Проверить таблицу', ACTION.CHECK, 'primary')]],
-  config: [TEXTS.config, []],
 };
 const ALWAYS_AFTER_WRITE = new Set(['init-unknown', 'init-failed', 'init-blocked']);
 
@@ -180,6 +179,7 @@ export function buildSheetView(state = { phase: 'idle' }) {
     case 'choose': {
       const buttons = [button('Сохранить', ACTION.SAVE, 'primary')];
       if (state.cancellable) buttons.push(button('Отмена', ACTION.CANCEL_CHOOSE));
+      if (state.stored) buttons.push(button('Забыть ссылку на этом устройстве', ACTION.FORGET));
       const form = { ...CHOOSE_FIELD, value: state.draft ?? '', error: CHOOSE_ERRORS[state.problem] ?? '' };
       return { rows, card: make(TEXTS.choose, buttons, [], undefined, form) };
     }
@@ -210,6 +210,13 @@ export function buildSheetView(state = { phase: 'idle' }) {
 
 // ---------- контроллер ----------
 
+/** По умолчанию: убрать ID из этого браузера и перезагрузить страницу. */
+function defaultOnSpreadsheetForgotten() {
+  if (!clearStoredSpreadsheetId()) return false;
+  globalThis.location?.reload();
+  return true;
+}
+
 /** По умолчанию: сохранить ID в этом браузере и перезагрузить страницу, чтобы все разделы взяли новую таблицу. */
 function defaultOnSpreadsheetSaved(id) {
   if (!storeSpreadsheetId(id)) return false;
@@ -232,7 +239,8 @@ function defaultCreateApi({ auth, config }) {
  */
 export function createSheetCheck({
   auth, config = resolveConfig(), createApi = defaultCreateApi, now = () => new Date(), onChange = () => {}, applicationVersion = '',
-  onSpreadsheetSaved = defaultOnSpreadsheetSaved,
+  onSpreadsheetSaved = defaultOnSpreadsheetSaved, onSpreadsheetForgotten = defaultOnSpreadsheetForgotten, isBusy = () => false,
+  hasStoredSpreadsheet = () => readStoredSpreadsheetId() !== null,
 } = {}) {
   if (!auth || typeof auth.getState !== 'function' || typeof auth.subscribe !== 'function') throw new TypeError('auth с getState() и subscribe() обязателен');
   let state = Object.freeze({ phase: 'idle', checkedAt: null });
@@ -261,7 +269,8 @@ export function createSheetCheck({
     if (!signedIn()) { reset(); return; }
     const run = ++generation;
     let client;
-    try { client = getApi(); } catch { set({ phase: 'choose', cancellable: false }); return; } // таблица на этом устройстве не выбрана
+    if (typeof config?.SPREADSHEET_ID !== 'string' || !config.SPREADSHEET_ID.trim()) { set({ phase: 'choose', cancellable: false }); return; } // таблица на этом устройстве не выбрана
+    try { client = getApi(); } catch { set({ phase: 'error', error: { kind: 'temporary', afterWrite: false } }); return; }
     set({ phase: 'checking' });
     try {
       const inspection = await client.inspectSpreadsheet();
@@ -309,7 +318,7 @@ export function createSheetCheck({
   /** «Сменить таблицу»: показать поле для ссылки. Таблица не меняется. */
   function chooseSpreadsheet() {
     if (!['ready', 'error', 'mismatch', 'not-prepared'].includes(state.phase)) return false;
-    set({ phase: 'choose', cancellable: true, previous: state });
+    set({ phase: 'choose', cancellable: true, previous: state, stored: Boolean(hasStoredSpreadsheet()) });
     return true;
   }
 
@@ -324,8 +333,18 @@ export function createSheetCheck({
   function saveSpreadsheet(text) {
     if (state.phase !== 'choose') return false;
     const id = parseSpreadsheetInput(text);
-    if (!id) { set({ ...state, draft: typeof text === 'string' ? text : '', problem: 'invalid' }); return false; }
-    if (!onSpreadsheetSaved(id)) { set({ ...state, draft: '', problem: 'storage' }); return false; }
+    const draft = typeof text === 'string' ? text : '';
+    if (!id) { set({ ...state, draft, problem: 'invalid' }); return false; }
+    if (isBusy()) { set({ ...state, draft, problem: 'busy' }); return false; }
+    if (!onSpreadsheetSaved(id)) { set({ ...state, draft, problem: 'storage' }); return false; }
+    return true;
+  }
+
+  /** «Забыть ссылку на этом устройстве»: убрать сохранённый ID (таблица не меняется). */
+  function forgetSpreadsheet() {
+    if (state.phase !== 'choose' || !state.stored) return false;
+    if (isBusy()) { set({ ...state, problem: 'busy' }); return false; }
+    if (!onSpreadsheetForgotten()) { set({ ...state, problem: 'storage' }); return false; }
     return true;
   }
 
@@ -352,7 +371,7 @@ export function createSheetCheck({
     generation += 1;
   }
 
-  return Object.freeze({ start, stop, check, requestInit, cancelInit, confirmInit, chooseSpreadsheet, cancelChoose, saveSpreadsheet, getState: () => state });
+  return Object.freeze({ start, stop, check, requestInit, cancelInit, confirmInit, chooseSpreadsheet, cancelChoose, saveSpreadsheet, forgetSpreadsheet, getState: () => state });
 }
 
 // ---------- DOM ----------
@@ -388,6 +407,7 @@ export function mountSheetCheck({ root, auth, documentRef = globalThis.document,
     if (!controller || destroyed) return;
     if (action === ACTION.CHOOSE) { controller.chooseSpreadsheet(); return; }
     if (action === ACTION.CANCEL_CHOOSE) { controller.cancelChoose(); return; }
+    if (action === ACTION.FORGET) { controller.forgetSpreadsheet(); return; }
     if (action === ACTION.SAVE) { controller.saveSpreadsheet(field?.value ?? ''); return; }
     if (action === ACTION.CHECK) controller.check();
     else if (action === ACTION.PREPARE) controller.requestInit();

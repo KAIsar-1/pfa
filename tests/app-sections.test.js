@@ -140,6 +140,10 @@ test('nextTableReady: «готово» запоминается; сбой пов
     assert.equal(nextTableReady(true, state('error', kind)), false, kind);
   }
   for (const phase of ['not-prepared', 'confirm', 'initializing', 'mismatch']) assert.equal(nextTableReady(true, state(phase)), false, phase);
+  // W27: «Сменить таблицу» — пока новая не сохранена, разделы остаются (импорт и его предпросмотр не теряются).
+  assert.equal(nextTableReady(true, { phase: 'choose', cancellable: true, previous: state('ready') }), true);
+  assert.equal(nextTableReady(false, { phase: 'choose', cancellable: true, previous: state('error', 'denied') }), false);
+  assert.equal(nextTableReady(true, { phase: 'choose', cancellable: false }), false, 'таблица не выбрана');
 });
 
 // ---------- навигация ----------

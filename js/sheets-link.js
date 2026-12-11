@@ -51,5 +51,5 @@ export function createSheetsLink({
   const loadPossibleDuplicates = async () => loadPairs(getApi());
   const resolveDuplicate = async ({ duplicateCheckId, decision }) => resolvePossibleDuplicate({ sheetsApi: getApi(), duplicateCheckId, decision, now: now() });
 
-  return Object.freeze({ getApi, loadTransactions, onConfirm, loadPossibleDuplicates, resolveDuplicate });
+  return Object.freeze({ config, getApi, loadTransactions, onConfirm, loadPossibleDuplicates, resolveDuplicate });
 }

@@ -34,7 +34,7 @@ function fakeAuth(status = 'signed_in') {
 }
 
 /** Собирает: имитацию таблицы + auth + настоящий sheets-api + экран. prepare(server) выполняется до монтирования. */
-function setup({ sheets = {}, status = 'signed_in', config = CONFIG_OK, timeoutMs = 1000, prepare = () => {}, prepareAuth = () => {}, onSpreadsheetSaved = () => true } = {}) {
+function setup({ sheets = {}, status = 'signed_in', config = CONFIG_OK, timeoutMs = 1000, prepare = () => {}, prepareAuth = () => {}, onSpreadsheetSaved = () => true, onSpreadsheetForgotten = () => true, hasStoredSpreadsheet = () => false, isBusy = () => false } = {}) {
   const server = createFakeSheets(sheets);
   prepare(server);
   const auth = fakeAuth(status);
@@ -45,7 +45,7 @@ function setup({ sheets = {}, status = 'signed_in', config = CONFIG_OK, timeoutM
     return { ...api, initializeSheets: (options) => { initializeCalls.push(options); return api.initializeSheets(options); } };
   };
   const root = new FakeEl('div');
-  const mounted = mountSheetCheck({ root, auth, config, createApi, now: () => NOW, documentRef: fakeDocument(), onSpreadsheetSaved });
+  const mounted = mountSheetCheck({ root, auth, config, createApi, now: () => NOW, documentRef: fakeDocument(), onSpreadsheetSaved, onSpreadsheetForgotten, hasStoredSpreadsheet, isBusy });
   const card = () => root.find((n) => n.tagName === 'article');
   const cardTitle = () => { const c = card(); return c ? textOf(c.find((n) => n.tagName === 'h3')) : null; };
   const cardText = () => { const c = card(); return c ? textOf(c) : ''; };
@@ -174,7 +174,7 @@ test('buildSheetView: ошибки — 403 и 404 предлагают пров�
   assert.equal(card('init-unknown').title, 'Создание листов могло выполниться частично');
   assert.equal(card('init-failed').title, 'Листы созданы не полностью');
   assert.equal(card('init-blocked').title, 'Создание листов остановлено');
-  assert.equal(card('config').title, 'Приложение не настроено');
+  assert.equal(card('config').title, 'Не удалось связаться с Google Таблицами', 'вид «config» больше не используется (W27): неизвестный вид — общая временная ошибка');
   assert.equal(card('что-то-новое').title, 'Не удалось связаться с Google Таблицами'); // неизвестный вид -> безопасный текст
   // ошибка во время создания: чтение могло оставить часть листов
   assert.match(card('denied', true).text, /Часть листов могла быть уже создана/);
@@ -552,7 +552,7 @@ test('W27: браузер не дал сохранить — понятная о
   await settle();
   ctx.field().value = '1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789-_AbCdE';
   ctx.click('Сохранить');
-  assert.match(ctx.cardText(), /Браузер не дал сохранить ссылку/);
+  assert.match(ctx.cardText(), /Браузер не дал сохранить или убрать ссылку/);
   assert.equal(ctx.cardTitle(), 'Подключите Google Таблицу');
 });
 
@@ -569,6 +569,75 @@ test('W27: «Сменить таблицу» на готовой таблице 
   assert.deepEqual(ctx.labels(), ['Проверить снова', 'Сменить таблицу']);
   assert.equal(ctx.server.log.length, reads);
   assertNoWrites(ctx);
+});
+
+test('W27: «Забыть ссылку на этом устройстве» есть только при сохранённой ссылке и не обращается к таблице', async () => {
+  let forgotten = 0;
+  const ctx = setup({ sheets: readyServer(), hasStoredSpreadsheet: () => true, onSpreadsheetForgotten: () => { forgotten += 1; return true; } });
+  await settle();
+  const reads = ctx.server.log.length;
+  ctx.click('Сменить таблицу');
+  assert.deepEqual(ctx.labels(), ['Сохранить', 'Отмена', 'Забыть ссылку на этом устройстве']);
+  ctx.click('Забыть ссылку на этом устройстве');
+  assert.equal(forgotten, 1);
+  assert.equal(ctx.server.log.length, reads);
+  assertNoWrites(ctx);
+
+  const none = setup({ sheets: readyServer() });
+  await settle();
+  none.click('Сменить таблицу');
+  assert.deepEqual(none.labels(), ['Сохранить', 'Отмена']);
+
+  const failing = setup({ sheets: readyServer(), hasStoredSpreadsheet: () => true, onSpreadsheetForgotten: () => false });
+  await settle();
+  failing.click('Сменить таблицу');
+  failing.click('Забыть ссылку на этом устройстве');
+  assert.match(failing.cardText(), /Браузер не дал сохранить или убрать ссылку/);
+});
+
+test('W27: пока идёт запись импорта, новую ссылку не сохраняем и не забываем — введённое не теряется', async () => {
+  let busy = true;
+  const saved = [];
+  let forgotten = 0;
+  const ctx = setup({ sheets: readyServer(), isBusy: () => busy, hasStoredSpreadsheet: () => true, onSpreadsheetSaved: (id) => { saved.push(id); return true; }, onSpreadsheetForgotten: () => { forgotten += 1; return true; } });
+  await settle();
+  ctx.click('Сменить таблицу');
+  ctx.field().value = '1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789-_AbCdE';
+  ctx.click('Сохранить');
+  assert.match(ctx.cardText(), /Сейчас идёт запись импорта/);
+  assert.equal(ctx.field().value, '1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789-_AbCdE');
+  ctx.click('Забыть ссылку на этом устройстве');
+  assert.deepEqual([saved.length, forgotten], [0, 0]);
+  busy = false;
+  ctx.click('Сохранить');
+  assert.equal(saved.length, 1);
+});
+
+test('W27: по умолчанию ссылка сохраняется в localStorage и страница перезагружается', async () => {
+  const data = new Map();
+  let reloads = 0;
+  const saved = { localStorage: Object.getOwnPropertyDescriptor(globalThis, 'localStorage'), location: Object.getOwnPropertyDescriptor(globalThis, 'location') };
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { getItem: (k) => data.get(k) ?? null, setItem: (k, v) => data.set(k, String(v)), removeItem: (k) => data.delete(k) } });
+  Object.defineProperty(globalThis, 'location', { configurable: true, value: { reload: () => { reloads += 1; } } });
+  try {
+    const server = createFakeSheets(readyServer());
+    const root = new FakeEl('div');
+    const auth = fakeAuth();
+    const createApi = ({ auth: a }) => createSheetsApi({ spreadsheetId: SPREADSHEET_ID, getAccessToken: async () => a.getAccessToken(), fetchImpl: server.fetchImpl, sleep: async () => {} });
+    const mounted = mountSheetCheck({ root, auth, config: { ...CONFIG_OK, SPREADSHEET_ID: '' }, createApi, now: () => NOW, documentRef: fakeDocument() });
+    await settle();
+    const article = () => root.find((n) => n.tagName === 'article');
+    article().find((n) => n.tagName === 'input').value = 'https://docs.google.com/spreadsheets/d/1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789-_AbCdE/edit';
+    article().find((n) => n.tagName === 'button' && n.textContent === 'Сохранить').click();
+    assert.equal(data.get('pfa.spreadsheetId'), '1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789-_AbCdE');
+    assert.equal(reloads, 1);
+    assert.equal(server.log.length, 0);
+    mounted.destroy();
+  } finally {
+    for (const [key, descriptor] of Object.entries(saved)) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor); else delete globalThis[key];
+    }
+  }
 });
 
 test('W27: «Сменить таблицу» после 404 сохраняет новую ссылку', async () => {

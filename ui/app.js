@@ -39,6 +39,8 @@ export function sectionFromHash(hash) {
  */
 export function nextTableReady(previous, state) {
   if (state.phase === 'ready') return true;
+  // «Сменить таблицу»: пока новая не сохранена, работает прежняя таблица (W27).
+  if (state.phase === 'choose' && state.cancellable) return nextTableReady(previous, state.previous ?? { phase: 'idle' });
   if (state.phase === 'idle' || state.phase === 'checking') return previous;
   if (state.phase === 'error' && SOFT_ERRORS.has(state.error?.kind)) return previous;
   return false;
@@ -248,7 +250,7 @@ export function startApp({
     root.append(wrap);
     shell = { statusPill, statePill, loginValue, confirmSlot, bannerSlot, exit, nav, title, connectionCard: card, importSlot, operationsSlot };
     // Клиент Sheets общий с разделами; тесты могут подменить createApi через sheetOptions.
-    sheetCheck = mountSheetCheck({ root: sheetSlot, auth, documentRef, onState: onSheetState, createApi: () => link.getApi(), ...sheetOptions });
+    sheetCheck = mountSheetCheck({ root: sheetSlot, auth, documentRef, onState: onSheetState, createApi: () => link.getApi(), config: link.config ?? undefined, isBusy: () => Boolean(importSection?.isBusy?.()), ...sheetOptions });
     applySection();
   }
 
@@ -331,4 +333,7 @@ export function startApp({
 }
 
 const appRoot = globalThis.document?.getElementById?.('app');
-if (appRoot) startApp({ root: appRoot });
+// Страница с доступом к Google Таблице не работает внутри чужого фрейма (frame-ancestors в <meta> браузеры не учитывают).
+const framed = (() => { try { return globalThis.top !== globalThis.self; } catch { return true; } })();
+if (appRoot && framed) appRoot.textContent = 'Откройте приложение в отдельной вкладке.';
+else if (appRoot) startApp({ root: appRoot });
