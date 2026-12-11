@@ -414,3 +414,6 @@ nav li.nav-off .nav-ico{width:14px;height:14px;padding:5px}
 .import-card .import-result{margin:12px 0 4px}
 .import-card .import-result:empty{display:none}
 .import-card .import-result .btns{margin-top:10px}
+
+/* Сообщение без JavaScript (inline-стили запрещены CSP) */
+.noscript { padding: 16px; }
