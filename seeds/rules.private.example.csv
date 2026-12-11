@@ -1,0 +1,4 @@
+﻿RuleID,MatchType,Field,Pattern,Direction,CategoryID,SubcategoryID,Priority,Confidence,RequiresReview,IsActive,CreatedBy,UpdatedAt,UpdatedBy
+private_family_demo_01,Contains,Description,Демо Получатель А,Debit,family,family_01,90,0.9,FALSE,TRUE,local-example,,
+private_family_demo_02,Contains,Description,Демо Получатель Б,Debit,family,family_01,90,0.9,FALSE,TRUE,local-example,,
+private_family_demo_03,Contains,Description,Демо Получатель В,Debit,family,family_01,90,0.9,FALSE,TRUE,local-example,,

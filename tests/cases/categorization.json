@@ -1,0 +1,910 @@
+{
+  "schemaVersion": "1.0",
+  "suite": "stage-3a-categorization",
+  "source": "Спецификации этапов 2–5, разделы 7.3 и 8.2; ТЗ ред. 1.3",
+  "author": "chatgpt work",
+  "notes": [
+    "Все получатели обозначены синтетическими токенами.",
+    "В этом проекте categoryId=family и subcategoryId=family_01 — значения из seeds/Categories.json.",
+    "Настоящие имена получателей запрещено переносить в тесты или репозиторий."
+  ],
+  "sharedData": {
+    "categories": [
+      {
+        "CategoryID": "family",
+        "Name": "Семья / Family",
+        "ParentCategoryID": null,
+        "Type": "Expense",
+        "IsActive": true
+      },
+      {
+        "CategoryID": "family_01",
+        "Name": "Поддержка семьи",
+        "ParentCategoryID": "family",
+        "Type": "Expense",
+        "IsActive": true
+      },
+      {
+        "CategoryID": "transport",
+        "Name": "Транспорт",
+        "ParentCategoryID": null,
+        "Type": "Expense",
+        "IsActive": true
+      },
+      {
+        "CategoryID": "transport_02",
+        "Name": "Общественный транспорт",
+        "ParentCategoryID": "transport",
+        "Type": "Expense",
+        "IsActive": true
+      },
+      {
+        "CategoryID": "groceries",
+        "Name": "Продукты",
+        "ParentCategoryID": null,
+        "Type": "Expense",
+        "IsActive": true
+      },
+      {
+        "CategoryID": "groceries_01",
+        "Name": "Супермаркеты",
+        "ParentCategoryID": "groceries",
+        "Type": "Expense",
+        "IsActive": true
+      }
+    ],
+    "rules": [
+      {
+        "RuleID": "RULE-FAMILY-A",
+        "Field": "Description",
+        "MatchType": "Contains",
+        "Pattern": "PERSON_TOKEN_A",
+        "Direction": "Debit",
+        "CategoryID": "family",
+        "SubcategoryID": "family_01",
+        "Priority": 80,
+        "RequiresReview": false,
+        "IsActive": true
+      },
+      {
+        "RuleID": "RULE-AVTOBYS",
+        "Field": "Description",
+        "MatchType": "Contains",
+        "Pattern": "avtobys",
+        "Direction": "Debit",
+        "CategoryID": "transport",
+        "SubcategoryID": "transport_02",
+        "Priority": 80,
+        "RequiresReview": false,
+        "IsActive": true
+      },
+      {
+        "RuleID": "RULE-FAMILY-B-INACTIVE",
+        "Field": "Description",
+        "MatchType": "Contains",
+        "Pattern": "PERSON_TOKEN_B",
+        "Direction": "Debit",
+        "CategoryID": "family",
+        "SubcategoryID": "family_01",
+        "Priority": 90,
+        "RequiresReview": false,
+        "IsActive": false
+      }
+    ]
+  },
+  "cases": [
+    {
+      "id": "CAT-01",
+      "title": "Family — исходящий Debit Expense",
+      "tags": [
+        "spec-example",
+        "family",
+        "debit"
+      ],
+      "input": {
+        "transaction": {
+          "TransactionID": "TX-101",
+          "Description": "Перевод PERSON_TOKEN_A",
+          "NormalizedDescription": "перевод person_token_a",
+          "Direction": "Debit",
+          "Type": "Expense",
+          "Status": "Pending",
+          "CategoryID": null,
+          "SubcategoryID": null,
+          "CategorySource": null
+        },
+        "rules": [
+          {
+            "RuleID": "RULE-FAMILY-A",
+            "Field": "Description",
+            "MatchType": "Contains",
+            "Pattern": "PERSON_TOKEN_A",
+            "Direction": "Debit",
+            "CategoryID": "family",
+            "SubcategoryID": "family_01",
+            "Priority": 80,
+            "RequiresReview": false,
+            "IsActive": true
+          }
+        ],
+        "categories": [
+          {
+            "CategoryID": "family",
+            "Name": "Семья / Family",
+            "ParentCategoryID": null,
+            "Type": "Expense",
+            "IsActive": true
+          },
+          {
+            "CategoryID": "family_01",
+            "Name": "Поддержка семьи",
+            "ParentCategoryID": "family",
+            "Type": "Expense",
+            "IsActive": true
+          },
+          {
+            "CategoryID": "transport",
+            "Name": "Транспорт",
+            "ParentCategoryID": null,
+            "Type": "Expense",
+            "IsActive": true
+          },
+          {
+            "CategoryID": "transport_02",
+            "Name": "Общественный транспорт",
+            "ParentCategoryID": "transport",
+            "Type": "Expense",
+            "IsActive": true
+          },
+          {
+            "CategoryID": "groceries",
+            "Name": "Продукты",
+            "ParentCategoryID": null,
+            "Type": "Expense",
+            "IsActive": true
+          },
+          {
+            "CategoryID": "groceries_01",
+            "Name": "Супермаркеты",
+            "ParentCategoryID": "groceries",
+            "Type": "Expense",
+            "IsActive": true
+          }
+        ],
+        "explicitApply": false
+      },
+      "expected": {
+        "status": "APPLIED",
+        "transactionId": "TX-101",
+        "categoryId": "family",
+        "subcategoryId": "family_01",
+        "categorySource": "Rule",
+        "matchedRuleIds": [
+          "RULE-FAMILY-A"
+        ],
+        "reason": "DIRECTION_AND_DESCRIPTION_MATCH"
+      }
+    },
+    {
+      "id": "CAT-02",
+      "title": "Family — входящий Credit Income от того же токена",
+      "tags": [
+        "spec-example",
+        "family",
+        "credit"
+      ],
+      "input": {
+        "transaction": {
+          "TransactionID": "TX-102",
+          "Description": "Пополнение от PERSON_TOKEN_A",
+          "NormalizedDescription": "пополнение от person_token_a",
+          "Direction": "Credit",
+          "Type": "Income",
+          "Status": "Pending",
+          "CategoryID": null,
+          "SubcategoryID": null,
+          "CategorySource": null
+        },
+        "rules": [
+          {
+            "RuleID": "RULE-FAMILY-A",
+            "Field": "Description",
+            "MatchType": "Contains",
+            "Pattern": "PERSON_TOKEN_A",
+            "Direction": "Debit",
+            "CategoryID": "family",
+            "SubcategoryID": "family_01",
+            "Priority": 80,
+            "RequiresReview": false,
+            "IsActive": true
+          }
+        ],
+        "categories": [
+          {
+            "CategoryID": "family",
+            "Name": "Семья / Family",
+            "ParentCategoryID": null,
+            "Type": "Expense",
+            "IsActive": true
+          },
+          {
+            "CategoryID": "family_01",
+            "Name": "Поддержка семьи",
+            "ParentCategoryID": "family",
+            "Type": "Expense",
+            "IsActive": true
+          },
+          {
+            "CategoryID": "transport",
+            "Name": "Транспорт",
+            "ParentCategoryID": null,
+            "Type": "Expense",
+            "IsActive": true
+          },
+          {
+            "CategoryID": "transport_02",
+            "Name": "Общественный транспорт",
+            "ParentCategoryID": "transport",
+            "Type": "Expense",
+            "IsActive": true
+          },
+          {
+            "CategoryID": "groceries",
+            "Name": "Продукты",
+            "ParentCategoryID": null,
+            "Type": "Expense",
+            "IsActive": true
+          },
+          {
+            "CategoryID": "groceries_01",
+            "Name": "Супермаркеты",
+            "ParentCategoryID": "groceries",
+            "Type": "Expense",
+            "IsActive": true
+          }
+        ],
+        "explicitApply": false
+      },
+      "expected": {
+        "status": "NO_MATCH",
+        "transactionId": "TX-102",
+        "categoryId": null,
+        "subcategoryId": null,
+        "matchedRuleIds": [],
+        "reason": "NO_MATCH"
+      }
+    },
+    {
+      "id": "CAT-03",
+      "title": "Family — исходящий Transfer не становится расходом",
+      "tags": [
+        "spec-example",
+        "family",
+        "transfer"
+      ],
+      "input": {
+        "transaction": {
+          "TransactionID": "TX-103",
+          "Description": "Перевод PERSON_TOKEN_A между своими счетами",
+          "NormalizedDescription": "перевод person_token_a между своими счетами",
+          "Direction": "Debit",
+          "Type": "Transfer",
+          "Status": "Pending",
+          "CategoryID": null,
+          "SubcategoryID": null,
+          "CategorySource": null
+        },
+        "rules": [
+          {
+            "RuleID": "RULE-FAMILY-A",
+            "Field": "Description",
+            "MatchType": "Contains",
+            "Pattern": "PERSON_TOKEN_A",
+            "Direction": "Debit",
+            "CategoryID": "family",
+            "SubcategoryID": "family_01",
+            "Priority": 80,
+            "RequiresReview": false,
+            "IsActive": true
+          }
+        ],
+        "categories": [
+          {
+            "CategoryID": "family",
+            "Name": "Семья / Family",
+            "ParentCategoryID": null,
+            "Type": "Expense",
+            "IsActive": true
+          },
+          {
+            "CategoryID": "family_01",
+            "Name": "Поддержка семьи",
+            "ParentCategoryID": "family",
+            "Type": "Expense",
+            "IsActive": true
+          },
+          {
+            "CategoryID": "transport",
+            "Name": "Транспорт",
+            "ParentCategoryID": null,
+            "Type": "Expense",
+            "IsActive": true
+          },
+          {
+            "CategoryID": "transport_02",
+            "Name": "Общественный транспорт",
+            "ParentCategoryID": "transport",
+            "Type": "Expense",
+            "IsActive": true
+          },
+          {
+            "CategoryID": "groceries",
+            "Name": "Продукты",
+            "ParentCategoryID": null,
+            "Type": "Expense",
+            "IsActive": true
+          },
+          {
+            "CategoryID": "groceries_01",
+            "Name": "Супермаркеты",
+            "ParentCategoryID": "groceries",
+            "Type": "Expense",
+            "IsActive": true
+          }
+        ],
+        "explicitApply": false
+      },
+      "expected": {
+        "status": "SKIPPED_TYPE",
+        "transactionId": "TX-103",
+        "categoryId": null,
+        "subcategoryId": null,
+        "matchedRuleIds": [],
+        "reason": "UNSUPPORTED_TRANSACTION_TYPE"
+      }
+    },
+    {
+      "id": "CAT-04",
+      "title": "Токен получателя отсутствует в Rules",
+      "tags": [
+        "family",
+        "no-name-rule"
+      ],
+      "input": {
+        "transaction": {
+          "TransactionID": "TX-104",
+          "Description": "Перевод PERSON_TOKEN_C",
+          "NormalizedDescription": "перевод person_token_c",
+          "Direction": "Debit",
+          "Type": "Expense",
+          "Status": "Pending",
+          "CategoryID": null,
+          "SubcategoryID": null,
+          "CategorySource": null
+        },
+        "rules": [
+          {
+            "RuleID": "RULE-FAMILY-A",
+            "Field": "Description",
+            "MatchType": "Contains",
+            "Pattern": "PERSON_TOKEN_A",
+            "Direction": "Debit",
+            "CategoryID": "family",
+            "SubcategoryID": "family_01",
+            "Priority": 80,
+            "RequiresReview": false,
+            "IsActive": true
+          },
+          {
+            "RuleID": "RULE-FAMILY-B-INACTIVE",
+            "Field": "Description",
+            "MatchType": "Contains",
+            "Pattern": "PERSON_TOKEN_B",
+            "Direction": "Debit",
+            "CategoryID": "family",
+            "SubcategoryID": "family_01",
+            "Priority": 90,
+            "RequiresReview": false,
+            "IsActive": false
+          }
+        ],
+        "categories": [
+          {
+            "CategoryID": "family",
+            "Name": "Семья / Family",
+            "ParentCategoryID": null,
+            "Type": "Expense",
+            "IsActive": true
+          },
+          {
+            "CategoryID": "family_01",
+            "Name": "Поддержка семьи",
+            "ParentCategoryID": "family",
+            "Type": "Expense",
+            "IsActive": true
+          },
+          {
+            "CategoryID": "transport",
+            "Name": "Транспорт",
+            "ParentCategoryID": null,
+            "Type": "Expense",
+            "IsActive": true
+          },
+          {
+            "CategoryID": "transport_02",
+            "Name": "Общественный транспорт",
+            "ParentCategoryID": "transport",
+            "Type": "Expense",
+            "IsActive": true
+          },
+          {
+            "CategoryID": "groceries",
+            "Name": "Продукты",
+            "ParentCategoryID": null,
+            "Type": "Expense",
+            "IsActive": true
+          },
+          {
+            "CategoryID": "groceries_01",
+            "Name": "Супермаркеты",
+            "ParentCategoryID": "groceries",
+            "Type": "Expense",
+            "IsActive": true
+          }
+        ],
+        "explicitApply": false
+      },
+      "expected": {
+        "status": "NO_MATCH",
+        "transactionId": "TX-104",
+        "categoryId": null,
+        "subcategoryId": null,
+        "matchedRuleIds": [],
+        "reason": "NO_MATCH"
+      }
+    },
+    {
+      "id": "CAT-05",
+      "title": "Токен присутствует только в неактивном правиле",
+      "tags": [
+        "inactive-rule"
+      ],
+      "input": {
+        "transaction": {
+          "TransactionID": "TX-105",
+          "Description": "Оплата PERSON_TOKEN_B",
+          "NormalizedDescription": "оплата person_token_b",
+          "Direction": "Debit",
+          "Type": "Expense",
+          "Status": "Pending",
+          "CategoryID": null,
+          "SubcategoryID": null,
+          "CategorySource": null
+        },
+        "rules": [
+          {
+            "RuleID": "RULE-FAMILY-B-INACTIVE",
+            "Field": "Description",
+            "MatchType": "Contains",
+            "Pattern": "PERSON_TOKEN_B",
+            "Direction": "Debit",
+            "CategoryID": "family",
+            "SubcategoryID": "family_01",
+            "Priority": 90,
+            "RequiresReview": false,
+            "IsActive": false
+          }
+        ],
+        "categories": [
+          {
+            "CategoryID": "family",
+            "Name": "Семья / Family",
+            "ParentCategoryID": null,
+            "Type": "Expense",
+            "IsActive": true
+          },
+          {
+            "CategoryID": "family_01",
+            "Name": "Поддержка семьи",
+            "ParentCategoryID": "family",
+            "Type": "Expense",
+            "IsActive": true
+          },
+          {
+            "CategoryID": "transport",
+            "Name": "Транспорт",
+            "ParentCategoryID": null,
+            "Type": "Expense",
+            "IsActive": true
+          },
+          {
+            "CategoryID": "transport_02",
+            "Name": "Общественный транспорт",
+            "ParentCategoryID": "transport",
+            "Type": "Expense",
+            "IsActive": true
+          },
+          {
+            "CategoryID": "groceries",
+            "Name": "Продукты",
+            "ParentCategoryID": null,
+            "Type": "Expense",
+            "IsActive": true
+          },
+          {
+            "CategoryID": "groceries_01",
+            "Name": "Супермаркеты",
+            "ParentCategoryID": "groceries",
+            "Type": "Expense",
+            "IsActive": true
+          }
+        ],
+        "explicitApply": false
+      },
+      "expected": {
+        "status": "NO_MATCH",
+        "transactionId": "TX-105",
+        "categoryId": null,
+        "subcategoryId": null,
+        "matchedRuleIds": [],
+        "reason": "NO_MATCH"
+      }
+    },
+    {
+      "id": "CAT-06",
+      "title": "Обычное правило Avtobys — Debit Expense",
+      "tags": [
+        "seed-rule",
+        "contains"
+      ],
+      "input": {
+        "transaction": {
+          "TransactionID": "TX-106",
+          "Description": "Оплата проезда Avtobys",
+          "NormalizedDescription": "оплата проезда avtobys",
+          "Direction": "Debit",
+          "Type": "Expense",
+          "Status": "Pending",
+          "CategoryID": null,
+          "SubcategoryID": null,
+          "CategorySource": null
+        },
+        "rules": [
+          {
+            "RuleID": "RULE-AVTOBYS",
+            "Field": "Description",
+            "MatchType": "Contains",
+            "Pattern": "avtobys",
+            "Direction": "Debit",
+            "CategoryID": "transport",
+            "SubcategoryID": "transport_02",
+            "Priority": 80,
+            "RequiresReview": false,
+            "IsActive": true
+          }
+        ],
+        "categories": [
+          {
+            "CategoryID": "family",
+            "Name": "Семья / Family",
+            "ParentCategoryID": null,
+            "Type": "Expense",
+            "IsActive": true
+          },
+          {
+            "CategoryID": "family_01",
+            "Name": "Поддержка семьи",
+            "ParentCategoryID": "family",
+            "Type": "Expense",
+            "IsActive": true
+          },
+          {
+            "CategoryID": "transport",
+            "Name": "Транспорт",
+            "ParentCategoryID": null,
+            "Type": "Expense",
+            "IsActive": true
+          },
+          {
+            "CategoryID": "transport_02",
+            "Name": "Общественный транспорт",
+            "ParentCategoryID": "transport",
+            "Type": "Expense",
+            "IsActive": true
+          },
+          {
+            "CategoryID": "groceries",
+            "Name": "Продукты",
+            "ParentCategoryID": null,
+            "Type": "Expense",
+            "IsActive": true
+          },
+          {
+            "CategoryID": "groceries_01",
+            "Name": "Супермаркеты",
+            "ParentCategoryID": "groceries",
+            "Type": "Expense",
+            "IsActive": true
+          }
+        ],
+        "explicitApply": false
+      },
+      "expected": {
+        "status": "APPLIED",
+        "transactionId": "TX-106",
+        "categoryId": "transport",
+        "subcategoryId": "transport_02",
+        "categorySource": "Rule",
+        "matchedRuleIds": [
+          "RULE-AVTOBYS"
+        ],
+        "reason": "DIRECTION_AND_DESCRIPTION_MATCH"
+      }
+    },
+    {
+      "id": "CAT-07",
+      "title": "RequiresReview=true — не назначать автоматически",
+      "tags": [
+        "requires-review"
+      ],
+      "input": {
+        "transaction": {
+          "TransactionID": "TX-107",
+          "Description": "Аппарат самообслуживания",
+          "NormalizedDescription": "аппарат самообслуживания",
+          "Direction": "Debit",
+          "Type": "Expense",
+          "Status": "Pending",
+          "CategoryID": null,
+          "SubcategoryID": null,
+          "CategorySource": null
+        },
+        "rules": [
+          {
+            "RuleID": "RULE-REVIEW",
+            "Field": "Description",
+            "MatchType": "Exact",
+            "Pattern": "аппарат самообслуживания",
+            "Direction": "Debit",
+            "CategoryID": "other",
+            "SubcategoryID": "other_01",
+            "Priority": 50,
+            "RequiresReview": true,
+            "IsActive": true
+          }
+        ],
+        "categories": [
+          {
+            "CategoryID": "family",
+            "Name": "Семья / Family",
+            "ParentCategoryID": null,
+            "Type": "Expense",
+            "IsActive": true
+          },
+          {
+            "CategoryID": "family_01",
+            "Name": "Поддержка семьи",
+            "ParentCategoryID": "family",
+            "Type": "Expense",
+            "IsActive": true
+          },
+          {
+            "CategoryID": "transport",
+            "Name": "Транспорт",
+            "ParentCategoryID": null,
+            "Type": "Expense",
+            "IsActive": true
+          },
+          {
+            "CategoryID": "transport_02",
+            "Name": "Общественный транспорт",
+            "ParentCategoryID": "transport",
+            "Type": "Expense",
+            "IsActive": true
+          },
+          {
+            "CategoryID": "groceries",
+            "Name": "Продукты",
+            "ParentCategoryID": null,
+            "Type": "Expense",
+            "IsActive": true
+          },
+          {
+            "CategoryID": "groceries_01",
+            "Name": "Супермаркеты",
+            "ParentCategoryID": "groceries",
+            "Type": "Expense",
+            "IsActive": true
+          }
+        ],
+        "explicitApply": false
+      },
+      "expected": {
+        "status": "REVIEW_REQUIRED",
+        "transactionId": "TX-107",
+        "categoryId": null,
+        "subcategoryId": null,
+        "categorySource": null,
+        "matchedRuleIds": [
+          "RULE-REVIEW"
+        ],
+        "reason": "REQUIRES_REVIEW"
+      }
+    },
+    {
+      "id": "CAT-08",
+      "title": "Ручная категория сохраняется при повторной обработке",
+      "tags": [
+        "manual-preserved"
+      ],
+      "input": {
+        "transaction": {
+          "TransactionID": "TX-108",
+          "Description": "Покупка PERSON_TOKEN_A",
+          "NormalizedDescription": "покупка person_token_a",
+          "Direction": "Debit",
+          "Type": "Expense",
+          "Status": "Pending",
+          "CategoryID": "groceries",
+          "SubcategoryID": "groceries_01",
+          "CategorySource": "Manual"
+        },
+        "rules": [
+          {
+            "RuleID": "RULE-FAMILY-A",
+            "Field": "Description",
+            "MatchType": "Contains",
+            "Pattern": "PERSON_TOKEN_A",
+            "Direction": "Debit",
+            "CategoryID": "family",
+            "SubcategoryID": "family_01",
+            "Priority": 80,
+            "RequiresReview": false,
+            "IsActive": true
+          }
+        ],
+        "categories": [
+          {
+            "CategoryID": "family",
+            "Name": "Семья / Family",
+            "ParentCategoryID": null,
+            "Type": "Expense",
+            "IsActive": true
+          },
+          {
+            "CategoryID": "family_01",
+            "Name": "Поддержка семьи",
+            "ParentCategoryID": "family",
+            "Type": "Expense",
+            "IsActive": true
+          },
+          {
+            "CategoryID": "transport",
+            "Name": "Транспорт",
+            "ParentCategoryID": null,
+            "Type": "Expense",
+            "IsActive": true
+          },
+          {
+            "CategoryID": "transport_02",
+            "Name": "Общественный транспорт",
+            "ParentCategoryID": "transport",
+            "Type": "Expense",
+            "IsActive": true
+          },
+          {
+            "CategoryID": "groceries",
+            "Name": "Продукты",
+            "ParentCategoryID": null,
+            "Type": "Expense",
+            "IsActive": true
+          },
+          {
+            "CategoryID": "groceries_01",
+            "Name": "Супермаркеты",
+            "ParentCategoryID": "groceries",
+            "Type": "Expense",
+            "IsActive": true
+          }
+        ],
+        "explicitApply": false
+      },
+      "expected": {
+        "status": "PRESERVED_MANUAL",
+        "transactionId": "TX-108",
+        "categoryId": "groceries",
+        "subcategoryId": "groceries_01",
+        "categorySource": "Manual",
+        "matchedRuleIds": [],
+        "reason": "MANUAL_CATEGORY_PRESERVED"
+      }
+    },
+    {
+      "id": "CAT-09",
+      "title": "Refund не обрабатывается обычным Rules Engine",
+      "tags": [
+        "refund-guard"
+      ],
+      "input": {
+        "transaction": {
+          "TransactionID": "TX-109",
+          "Description": "Возврат PERSON_TOKEN_A",
+          "NormalizedDescription": "возврат person_token_a",
+          "Direction": "Credit",
+          "Type": "Refund",
+          "Status": "Pending",
+          "CategoryID": null,
+          "SubcategoryID": null,
+          "CategorySource": null
+        },
+        "rules": [
+          {
+            "RuleID": "RULE-FAMILY-A",
+            "Field": "Description",
+            "MatchType": "Contains",
+            "Pattern": "PERSON_TOKEN_A",
+            "Direction": "Debit",
+            "CategoryID": "family",
+            "SubcategoryID": "family_01",
+            "Priority": 80,
+            "RequiresReview": false,
+            "IsActive": true
+          }
+        ],
+        "categories": [
+          {
+            "CategoryID": "family",
+            "Name": "Семья / Family",
+            "ParentCategoryID": null,
+            "Type": "Expense",
+            "IsActive": true
+          },
+          {
+            "CategoryID": "family_01",
+            "Name": "Поддержка семьи",
+            "ParentCategoryID": "family",
+            "Type": "Expense",
+            "IsActive": true
+          },
+          {
+            "CategoryID": "transport",
+            "Name": "Транспорт",
+            "ParentCategoryID": null,
+            "Type": "Expense",
+            "IsActive": true
+          },
+          {
+            "CategoryID": "transport_02",
+            "Name": "Общественный транспорт",
+            "ParentCategoryID": "transport",
+            "Type": "Expense",
+            "IsActive": true
+          },
+          {
+            "CategoryID": "groceries",
+            "Name": "Продукты",
+            "ParentCategoryID": null,
+            "Type": "Expense",
+            "IsActive": true
+          },
+          {
+            "CategoryID": "groceries_01",
+            "Name": "Супермаркеты",
+            "ParentCategoryID": "groceries",
+            "Type": "Expense",
+            "IsActive": true
+          }
+        ],
+        "explicitApply": false
+      },
+      "expected": {
+        "status": "SKIPPED_TYPE",
+        "transactionId": "TX-109",
+        "categoryId": null,
+        "subcategoryId": null,
+        "matchedRuleIds": [],
+        "reason": "UNSUPPORTED_TRANSACTION_TYPE"
+      }
+    }
+  ]
+}

@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Personal Finance Analyzer — UI mockups</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+:root{font-family:Inter,system-ui,sans-serif;color-scheme:dark;--bg:#101719;--surface:#182225;--surface2:#202c30;--text:#e8eeee;--muted:#93a4a6;--line:#2a393d;--accent:#35b5a4;--accent-soft:#173d39;--danger:#ef8888;--shadow:0 18px 50px #0005}
+:root.light{color-scheme:light;--bg:#F5F6F8;--surface:#fff;--surface2:#f0f3f4;--text:#172326;--muted:#647579;--line:#e4e9eb;--accent:#0F766E;--accent-soft:#e2f2ef;--danger:#c64c4c;--shadow:0 12px 32px #18333412}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font-size:14px}.app{min-height:100dvh;display:grid;grid-template-columns:248px minmax(0,1fr);max-width:1440px;margin:auto}.sidebar{padding:28px 18px;border-right:1px solid var(--line);display:flex;flex-direction:column;gap:28px}.brand{display:flex;gap:11px;align-items:center;font-weight:700;font-size:15px}.logo{width:36px;height:36px;border-radius:12px;background:var(--accent);color:white;display:grid;place-items:center;font-weight:700}.nav{display:grid;gap:6px}.nav button,.mobile-nav button{border:0;background:none;color:var(--muted);font:inherit;cursor:pointer}.nav button{padding:12px 14px;text-align:left;border-radius:12px;display:flex;gap:12px;align-items:center}.nav button.active{background:var(--accent-soft);color:var(--accent);font-weight:600}.side-bottom{margin-top:auto;color:var(--muted);font-size:12px;line-height:1.6}.main{padding:28px clamp(18px,4vw,48px) 44px;min-width:0}.topbar{display:flex;align-items:center;justify-content:space-between;margin-bottom:28px;gap:12px}.eyebrow{font-size:12px;color:var(--muted);margin-bottom:5px}.page-title{font-size:25px;font-weight:700;letter-spacing:-.7px}.top-actions{display:flex;gap:9px}.iconbtn,.btn{border:1px solid var(--line);background:var(--surface);color:var(--text);border-radius:12px;padding:10px 13px;font:inherit;cursor:pointer}.iconbtn{width:42px;height:42px}.btn.primary{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600}.view{display:none}.view.active{display:block}.grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px}.card{background:var(--surface);border:1px solid var(--line);border-radius:18px;padding:18px;min-width:0}.metric-label{font-size:12px;color:var(--muted)}.metric{font-size:23px;font-weight:700;margin:10px 0 7px;letter-spacing:-.5px}.positive{color:var(--accent)}.negative{color:var(--danger)}.muted{color:var(--muted)}.section-head{display:flex;align-items:center;justify-content:space-between;margin:28px 0 13px;gap:12px}.section-head h2{font-size:16px;margin:0}.list{display:grid;gap:9px}.bankrow,.oprow{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:13px 0;border-bottom:1px solid var(--line)}.bankrow:last-child,.oprow:last-child{border:0}.bankleft,.opleft{display:flex;align-items:center;gap:12px;min-width:0}.bankicon,.opicon{width:38px;height:38px;border-radius:12px;background:var(--surface2);display:grid;place-items:center;flex:none;font-weight:700}.name{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.sub{font-size:12px;color:var(--muted);margin-top:4px}.amount{font-weight:600;white-space:nowrap}.toolbar{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px}.field{background:var(--surface);border:1px solid var(--line);border-radius:11px;color:var(--text);padding:10px 12px;font:inherit;min-width:0}.tablewrap{overflow:auto;border:1px solid var(--line);border-radius:15px;background:var(--surface)}table{width:100%;border-collapse:collapse;min-width:600px}th,td{text-align:left;padding:14px 15px;border-bottom:1px solid var(--line);white-space:nowrap}th{font-size:11px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);font-weight:600}td{font-size:13px}tr:last-child td{border:0}.compact td{padding-top:8px;padding-bottom:8px}.pill{font-size:11px;border-radius:99px;padding:5px 8px;background:var(--surface2);color:var(--muted)}.chart{height:210px;display:flex;align-items:end;gap:10px;padding:20px 6px 0}.bar{flex:1;background:var(--accent-soft);border-radius:8px 8px 3px 3px;position:relative;min-width:8px}.bar:after{content:"";position:absolute;inset:auto 0 0;height:55%;background:var(--accent);border-radius:8px 8px 3px 3px;opacity:.75}.barlabel{font-size:10px;color:var(--muted);text-align:center;margin-top:8px}.chartlegend{display:flex;gap:16px;font-size:12px;color:var(--muted)}.dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--accent);margin-right:6px}.settings{display:grid;gap:12px;max-width:720px}.settingrow{display:flex;align-items:center;justify-content:space-between;gap:20px;padding:17px 0;border-bottom:1px solid var(--line)}.settingrow:last-child{border:0}.switch{width:44px;height:26px;border-radius:30px;background:var(--accent);padding:3px;display:flex;justify-content:flex-end}.switch span{width:20px;height:20px;border-radius:50%;background:white}.mobile-nav{display:none}
+@media(max-width:760px){.app{display:block;padding-bottom:calc(76px + env(safe-area-inset-bottom))}.sidebar{display:none}.main{padding:calc(18px + env(safe-area-inset-top)) 16px 24px}.topbar{margin-bottom:22px}.page-title{font-size:22px}.grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.card{padding:15px;border-radius:16px}.metric{font-size:20px}.mobile-nav{display:grid;grid-template-columns:repeat(4,1fr);position:fixed;z-index:10;bottom:0;left:0;right:0;padding:8px 6px calc(8px + env(safe-area-inset-bottom));background:var(--surface);border-top:1px solid var(--line)}.mobile-nav button{display:grid;justify-items:center;gap:4px;font-size:10px;padding:5px 0}.mobile-nav button.active{color:var(--accent);font-weight:700}.mobile-nav b{font-size:18px;font-weight:500}.section-head{margin-top:23px}.toolbar .field{flex:1}.top-actions .btn{display:none}.metric-card:nth-child(4){display:none}}
+@media(min-width:761px) and (max-width:1000px){.grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+</style>
+</head>
+<body>
+<div class="app">
+<aside class="sidebar">
+ <div class="brand"><div class="logo">PF</div><div>Personal Finance<br><span class="muted" style="font-weight:400;font-size:11px">ANALYZER</span></div></div>
+ <nav class="nav">
+  <button class="active" data-view="home">⌂　Главная</button><button data-view="banks">▣　Банки</button><button data-view="operations">⇄　Операции</button><button data-view="analytics">▥　Аналитика</button>
+ </nav>
+ <div class="side-bottom">Личные финансы под контролем<br>Данные хранятся локально</div>
+</aside>
+<main class="main">
+ <header class="topbar"><div><div class="eyebrow">ЛИЧНЫЕ ФИНАНСЫ / ДЕКАБРЬ 2026</div><div class="page-title" id="title">Главная</div></div><div class="top-actions"><button class="btn" id="themeBtn">☼ Тема</button><button class="iconbtn" id="settingsBtn" aria-label="Настройки">⚙</button></div></header>
+ <section class="view active" id="home">
+  <div class="grid">
+   <div class="card"><div class="metric-label">Общий баланс</div><div class="metric">1 284 500 ₸</div><div class="positive">↑ 4,8% <span class="muted">к прошлому месяцу</span></div></div>
+   <div class="card"><div class="metric-label">Доходы</div><div class="metric">486 000 ₸</div><div class="positive">За декабрь</div></div>
+   <div class="card"><div class="metric-label">Расходы</div><div class="metric">312 450 ₸</div><div class="muted">За декабрь</div></div>
+   <div class="card metric-card"><div class="metric-label">Чистый поток</div><div class="metric positive">+173 550 ₸</div><div class="muted">Доходы − расходы</div></div>
+  </div>
+  <div class="section-head"><h2>Банковские счета</h2><button class="btn" data-go="banks">Все счета →</button></div>
+  <div class="card list">
+   <div class="bankrow"><div class="bankleft"><div class="bankicon">K</div><div><div class="name">Kaspi Gold</div><div class="sub">Основная карта · KZT</div></div></div><div class="amount">842 300 ₸</div></div>
+   <div class="bankrow"><div class="bankleft"><div class="bankicon">H</div><div><div class="name">Halyk</div><div class="sub">Текущий счёт · KZT</div></div></div><div class="amount">442 200 ₸</div></div>
+  </div>
+  <div class="section-head"><h2>Последние операции</h2><button class="btn" data-go="operations">Все операции →</button></div>
+  <div class="card list">
+    <div class="oprow"><div class="opleft"><div class="opicon">☕</div><div><div class="name">Кофейня Лист</div><div class="sub">Сегодня, 09:42 · Kaspi</div></div></div><div class="amount negative">−2 468 ₸</div></div>
+   <div class="oprow"><div class="opleft"><div class="opicon">↗</div><div><div class="name">Зарплата</div><div class="sub">Вчера · Halyk</div></div></div><div class="amount positive">+420 000 ₸</div></div>
+  </div>
+ </section>
+ <section class="view" id="banks">
+  <div class="grid">
+   <div class="card"><div class="metric-label">Всего на счетах</div><div class="metric">1 284 500 ₸</div><div class="muted">2 банка · 3 счёта</div></div>
+   <div class="card"><div class="metric-label">Валюта</div><div class="metric">KZT</div><div class="muted">Основная валюта</div></div>
+  </div>
+  <div class="section-head"><h2>Мои банки</h2><button class="btn primary">＋ Добавить банк</button></div>
+  <div class="card list">
+   <div class="bankrow"><div class="bankleft"><div class="bankicon">K</div><div><div class="name">Kaspi Bank</div><div class="sub">Kaspi Gold · **** 0000 · Активен</div></div></div><div style="text-align:right"><div class="amount">842 300 ₸</div><div class="sub">1 счёт</div></div></div>
+   <div class="bankrow"><div class="bankleft"><div class="bankicon">H</div><div><div class="name">Halyk Bank</div><div class="sub">Текущий счёт · **** 0000 · Активен</div></div></div><div style="text-align:right"><div class="amount">442 200 ₸</div><div class="sub">2 счёта</div></div></div>
+  </div>
+ </section>
+ <section class="view" id="operations">
+  <div class="grid">
+   <div class="card"><div class="metric-label">Операций</div><div class="metric">128</div><div class="muted">За декабрь</div></div>
+   <div class="card"><div class="metric-label">Расходы</div><div class="metric negative">312 450 ₸</div><div class="muted">За декабрь</div></div>
+  </div>
+  <div class="section-head"><h2>Журнал операций</h2><button class="btn primary">＋ Добавить</button></div>
+  <div class="toolbar"><input class="field" placeholder="Поиск операции…" aria-label="Поиск операции"><select class="field" aria-label="Тип операции"><option>Все типы</option><option>Расход</option><option>Доход</option><option>Перевод</option></select><select class="field" aria-label="Период"><option>Декабрь 2026</option><option>Ноябрь 2026</option></select></div>
+  <div class="tablewrap"><table id="opTable"><thead><tr><th>Дата</th><th>Операция</th><th>Категория</th><th>Банк</th><th>Сумма</th></tr></thead><tbody>
+    <tr><td>02.12.2026</td><td>Кофейня Лист</td><td><span class="pill">Кафе</span></td><td>Kaspi</td><td class="negative">−2 468 ₸</td></tr>
+   <tr><td>01.12.2026</td><td>Зарплата</td><td><span class="pill">Доход</span></td><td>Halyk</td><td class="positive">+420 000 ₸</td></tr>
+   <tr><td>01.12.2026</td><td>Маркет Уют</td><td><span class="pill">Продукты</span></td><td>Kaspi</td><td class="negative">−12 400 ₸</td></tr>
+   <tr><td>30.11.2026</td><td>Такси Город</td><td><span class="pill">Транспорт</span></td><td>Kaspi</td><td class="negative">−2 300 ₸</td></tr>
+   <tr><td>29.11.2026</td><td>Перевод между счетами</td><td><span class="pill">Перевод</span></td><td>Halyk</td><td>−50 000 ₸</td></tr>
+  </tbody></table></div>
+ </section>
+ <section class="view" id="analytics">
+  <div class="toolbar"><select class="field"><option>Декабрь 2026</option><option>Ноябрь 2026</option><option>За всё время</option></select><select class="field"><option>Все банки</option><option>Kaspi</option><option>Halyk</option></select></div>
+  <div class="grid">
+   <div class="card"><div class="metric-label">Доходы</div><div class="metric positive">486 000 ₸</div><div class="muted">+8,2% к ноябрю</div></div>
+   <div class="card"><div class="metric-label">Расходы</div><div class="metric">312 450 ₸</div><div class="muted">−2,1% к ноябрю</div></div>
+   <div class="card"><div class="metric-label">Сбережения</div><div class="metric positive">35,7%</div><div class="muted">Доля от дохода</div></div>
+   <div class="card"><div class="metric-label">Средний расход</div><div class="metric">2 441 ₸</div><div class="muted">На операцию</div></div>
+  </div>
+  <div class="section-head"><h2>Динамика расходов</h2><span class="pill">₸ · по неделям</span></div>
+  <div class="card"><div class="chart">
+   <div class="bar" style="height:42%"></div><div class="bar" style="height:68%"></div><div class="bar" style="height:53%"></div><div class="bar" style="height:86%"></div><div class="bar" style="height:61%"></div><div class="bar" style="height:75%"></div><div class="bar" style="height:47%"></div><div class="bar" style="height:92%"></div>
+  </div><div style="display:flex;justify-content:space-between"><span class="barlabel">1 нед.</span><span class="barlabel">2 нед.</span><span class="barlabel">3 нед.</span><span class="barlabel">4 нед.</span></div></div>
+  <div class="section-head"><h2>Расходы по категориям</h2></div>
+  <div class="card list">
+   <div class="bankrow"><div class="name">Продукты</div><div class="amount">96 400 ₸ <span class="muted">31%</span></div></div>
+   <div class="bankrow"><div class="name">Жильё и коммуналка</div><div class="amount">78 000 ₸ <span class="muted">25%</span></div></div>
+   <div class="bankrow"><div class="name">Транспорт</div><div class="amount">42 300 ₸ <span class="muted">14%</span></div></div>
+   <div class="bankrow"><div class="name">Кафе и досуг</div><div class="amount">35 750 ₸ <span class="muted">11%</span></div></div>
+  </div>
+ </section>
+ <section class="view" id="settings">
+  <div class="settings">
+   <div class="card"><div class="section-head" style="margin-top:0"><h2>Внешний вид</h2></div>
+    <div class="settingrow"><div><div class="name">Тёмная тема</div><div class="sub">Оформление приложения</div></div><button class="switch" id="themeSwitch" aria-label="Переключить тему"><span></span></button></div>
+    <div class="settingrow"><div><div class="name">Плотность таблиц</div><div class="sub">Компактное отображение операций</div></div><select class="field" id="density"><option value="normal">Обычная</option><option value="compact">Компактная</option></select></div>
+   </div>
+   <div class="card"><div class="section-head" style="margin-top:0"><h2>Приложение</h2></div>
+    <div class="settingrow"><div><div class="name">Основная валюта</div><div class="sub">Валюта отображения итогов</div></div><span class="pill">KZT · ₸</span></div>
+    <div class="settingrow"><div><div class="name">Язык интерфейса</div><div class="sub">Язык приложения</div></div><span class="pill">Русский</span></div>
+    <div class="settingrow"><div><div class="name">Шрифт</div><div class="sub">Основной интерфейс</div></div><span class="pill">Inter</span></div>
+   </div>
+   <div class="card"><div class="name">Конфиденциальность</div><p class="muted" style="line-height:1.6">Банковские данные не должны попадать в публичные fixtures, логи и репозиторий. Перед публикацией проверьте локальные файлы и историю Git.</p></div>
+  </div>
+ </section>
+</main>
+<nav class="mobile-nav" aria-label="Основная навигация">
+ <button class="active" data-view="home"><b>⌂</b>Главная</button><button data-view="banks"><b>▣</b>Банки</button><button data-view="operations"><b>⇄</b>Операции</button><button data-view="analytics"><b>▥</b>Аналитика</button>
+</nav>
+</div>
+<script>
+const titles={home:'Главная',banks:'Банки',operations:'Операции',analytics:'Аналитика',settings:'Настройки'};
+function show(id){document.querySelectorAll('.view').forEach(x=>x.classList.toggle('active',x.id===id));document.querySelectorAll('[data-view]').forEach(x=>x.classList.toggle('active',x.dataset.view===id));document.getElementById('title').textContent=titles[id];}
+document.querySelectorAll('[data-view]').forEach(x=>x.addEventListener('click',()=>show(x.dataset.view)));
+document.querySelectorAll('[data-go]').forEach(x=>x.addEventListener('click',()=>show(x.dataset.go)));
+document.getElementById('settingsBtn').onclick=()=>show('settings');
+function setTheme(light){document.documentElement.classList.toggle('light',light);document.getElementById('themeSwitch').style.justifyContent=light?'flex-start':'flex-end';}
+document.getElementById('themeBtn').onclick=()=>setTheme(!document.documentElement.classList.contains('light'));
+document.getElementById('themeSwitch').onclick=()=>setTheme(!document.documentElement.classList.contains('light'));
+document.getElementById('density').onchange=e=>document.getElementById('opTable').classList.toggle('compact',e.target.value==='compact');
+</script>
+</body></html>

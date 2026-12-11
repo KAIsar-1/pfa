@@ -1,0 +1,623 @@
+{
+  "schemaVersion": "1.0",
+  "suite": "stage-3a-pending-review-analytics-and-confirmation",
+  "source": "Спецификации этапов 2–5, разделы 0, 5 и 8.2; ТЗ ред. 1.3 §§6.1–6.2",
+  "author": "chatgpt work",
+  "notes": [
+    "Pending и Review — статусы черновиков IndexedDB, не статусы Transactions.",
+    "В аналитике учитываются только Confirmed; Archived, Pending, Review и записи без статуса исключаются на уровне расчётов.",
+    "Решение пользователя от 02.12.2026: импорт подтверждает пачку целиком. Review подтверждается вместе с остальными, отдельного решения по Review confirmDrafts не требует; параметров reviewedDraftIds и причины ReviewNotAcknowledged / ReviewRequiresDecision нет.",
+    "Блокируют подтверждение только validationErrors (причина ValidationErrors), невыбранные черновики (NotSelected), уже подтверждённые (AlreadyConfirmed) и нерешённые дубликаты (Duplicate).",
+    "Неподтверждённые переводы (Confirmed, Type=Transfer, пустой TransferID) разбираются после импорта на экране «Требуют проверки», а не при подтверждении импорта."
+  ],
+  "analyticsCases": [
+    {
+      "id": "AN-01",
+      "title": "Pending и Review не влияют на аналитику",
+      "tags": [
+        "pending",
+        "review",
+        "analytics"
+      ],
+      "input": {
+        "transactions": [
+          {
+            "transactionId": "TX-C1",
+            "date": "2026-11-01",
+            "amountMinor": 17000000,
+            "currency": "KZT",
+            "direction": "Credit",
+            "type": "Income",
+            "categoryId": null,
+            "transferId": null,
+            "relatedTransactionId": null,
+            "status": "Confirmed"
+          },
+          {
+            "transactionId": "TX-C2",
+            "date": "2026-11-02",
+            "amountMinor": 5100000,
+            "currency": "KZT",
+            "direction": "Debit",
+            "type": "Expense",
+            "categoryId": "groceries",
+            "transferId": null,
+            "relatedTransactionId": null,
+            "status": "Confirmed"
+          },
+          {
+            "transactionId": "DRAFT-P1",
+            "date": "2026-11-03",
+            "amountMinor": 15300000,
+            "currency": "KZT",
+            "direction": "Credit",
+            "type": "Income",
+            "categoryId": null,
+            "transferId": null,
+            "relatedTransactionId": null,
+            "status": "Pending"
+          },
+          {
+            "transactionId": "DRAFT-R1",
+            "date": "2026-11-04",
+            "amountMinor": 11900000,
+            "currency": "KZT",
+            "direction": "Debit",
+            "type": "Expense",
+            "categoryId": "housing",
+            "transferId": null,
+            "relatedTransactionId": null,
+            "status": "Review"
+          }
+        ]
+      },
+      "expected": {
+        "summary": {
+          "KZT": {
+            "income": 17000000,
+            "expense": 5100000,
+            "financialResult": 11900000,
+            "operationCount": 2
+          }
+        },
+        "pendingIncluded": false,
+        "reviewIncluded": false
+      }
+    },
+    {
+      "id": "AN-02",
+      "title": "Archived исключается вместе с Pending и Review",
+      "tags": [
+        "archived",
+        "pending",
+        "review",
+        "analytics"
+      ],
+      "input": {
+        "transactions": [
+          {
+            "transactionId": "TX-C1",
+            "date": "2026-11-01",
+            "amountMinor": 17000000,
+            "currency": "KZT",
+            "direction": "Credit",
+            "type": "Income",
+            "categoryId": null,
+            "transferId": null,
+            "relatedTransactionId": null,
+            "status": "Confirmed"
+          },
+          {
+            "transactionId": "TX-A1",
+            "date": "2026-11-02",
+            "amountMinor": 8500000,
+            "currency": "KZT",
+            "direction": "Debit",
+            "type": "Expense",
+            "categoryId": "groceries",
+            "transferId": null,
+            "relatedTransactionId": null,
+            "status": "Archived"
+          },
+          {
+            "transactionId": "DRAFT-P1",
+            "date": "2026-11-03",
+            "amountMinor": 15300000,
+            "currency": "KZT",
+            "direction": "Credit",
+            "type": "Income",
+            "categoryId": null,
+            "transferId": null,
+            "relatedTransactionId": null,
+            "status": "Pending"
+          },
+          {
+            "transactionId": "DRAFT-R1",
+            "date": "2026-11-04",
+            "amountMinor": 11900000,
+            "currency": "KZT",
+            "direction": "Debit",
+            "type": "Expense",
+            "categoryId": "housing",
+            "transferId": null,
+            "relatedTransactionId": null,
+            "status": "Review"
+          }
+        ]
+      },
+      "expected": {
+        "summary": {
+          "KZT": {
+            "income": 17000000,
+            "expense": 0,
+            "financialResult": 17000000,
+            "operationCount": 1
+          }
+        },
+        "archivedIncluded": false,
+        "pendingIncluded": false,
+        "reviewIncluded": false
+      }
+    }
+  ],
+  "confirmDraftsCases": [
+    {
+      "id": "CD-01",
+      "title": "Pending без ошибок может быть подтверждён",
+      "tags": [
+        "pending",
+        "confirm"
+      ],
+      "input": {
+        "prepared": {
+          "importId": "IMP-01",
+          "report": {
+            "canAutoComplete": true,
+            "checks": []
+          },
+          "duplicates": [],
+          "drafts": [
+            {
+              "draftId": "DRAFT-P1",
+              "status": "Pending",
+              "validationErrors": [],
+              "validationWarnings": [],
+              "userComment": "",
+              "date": "2026-11-03",
+              "bank": "Kaspi",
+              "accountId": "ACC-A",
+              "description": "Зарплата тест",
+              "normalizedDescription": "зарплата тест",
+              "amountMinor": 17000000,
+              "currency": "KZT",
+              "direction": "Credit",
+              "type": "Income",
+              "fingerprint": "fp-p1",
+              "importId": "IMP-01"
+            }
+          ]
+        },
+        "options": {
+          "selectedDraftIds": [
+            "DRAFT-P1"
+          ],
+          "allowPartial": false,
+          "existing": [],
+          "now": "2026-12-02T09:00:00.000Z"
+        }
+      },
+      "expected": {
+        "transactionsCreated": [
+          "DRAFT-P1"
+        ],
+        "skipped": [],
+        "transactionStatus": "Confirmed"
+      }
+    },
+    {
+      "id": "CD-02",
+      "title": "Review без отдельного решения подтверждается в составе партии",
+      "tags": [
+        "review",
+        "confirm",
+        "batch-decision"
+      ],
+      "input": {
+        "prepared": {
+          "importId": "IMP-02",
+          "report": {
+            "canAutoComplete": true,
+            "checks": []
+          },
+          "duplicates": [],
+          "drafts": [
+            {
+              "draftId": "DRAFT-R1",
+              "status": "Review",
+              "validationErrors": [],
+              "validationWarnings": [
+                "Требуется ручная проверка"
+              ],
+              "userComment": "",
+              "date": "2026-11-04",
+              "bank": "Kaspi",
+              "accountId": "ACC-A",
+              "description": "Неоднозначная операция",
+              "normalizedDescription": "неоднозначная операция",
+              "amountMinor": 11900000,
+              "currency": "KZT",
+              "direction": "Debit",
+              "type": "Expense",
+              "fingerprint": "fp-r1",
+              "importId": "IMP-02"
+            }
+          ]
+        },
+        "options": {
+          "selectedDraftIds": [
+            "DRAFT-R1"
+          ],
+          "allowPartial": false,
+          "existing": [],
+          "now": "2026-12-02T09:00:00.000Z"
+        }
+      },
+      "expected": {
+        "transactionsCreated": [
+          "DRAFT-R1"
+        ],
+        "skipped": [],
+        "transactionStatus": "Confirmed"
+      }
+    },
+    {
+      "id": "CD-03",
+      "title": "Review, выбранный через selectedDraftIds, подтверждается",
+      "tags": [
+        "review",
+        "confirm",
+        "selected"
+      ],
+      "input": {
+        "prepared": {
+          "importId": "IMP-03",
+          "report": {
+            "canAutoComplete": true,
+            "checks": []
+          },
+          "duplicates": [],
+          "drafts": [
+            {
+              "draftId": "DRAFT-R2",
+              "status": "Review",
+              "validationErrors": [],
+              "validationWarnings": [
+                "Конфликт правил"
+              ],
+              "userComment": "",
+              "date": "2026-11-05",
+              "bank": "Kaspi",
+              "accountId": "ACC-A",
+              "description": "PERSON_TOKEN_X",
+              "normalizedDescription": "person_token_x",
+              "amountMinor": 3400000,
+              "currency": "KZT",
+              "direction": "Debit",
+              "type": "Expense",
+              "fingerprint": "fp-r2",
+              "importId": "IMP-03"
+            }
+          ]
+        },
+        "options": {
+          "selectedDraftIds": [
+            "DRAFT-R2"
+          ],
+          "allowPartial": true,
+          "existing": [],
+          "now": "2026-12-02T09:00:00.000Z"
+        }
+      },
+      "expected": {
+        "transactionsCreated": [
+          "DRAFT-R2"
+        ],
+        "skipped": [],
+        "transactionStatus": "Confirmed"
+      }
+    },
+    {
+      "id": "CD-04",
+      "title": "Review с предупреждениями подтверждается без ручного перевода в Pending",
+      "tags": [
+        "review",
+        "confirm",
+        "no-manual-resolution"
+      ],
+      "input": {
+        "prepared": {
+          "importId": "IMP-04",
+          "report": {
+            "canAutoComplete": true,
+            "checks": []
+          },
+          "duplicates": [],
+          "drafts": [
+            {
+              "draftId": "DRAFT-R3",
+              "status": "Review",
+              "validationErrors": [],
+              "validationWarnings": [
+                "Требуется ручная проверка"
+              ],
+              "userComment": "",
+              "date": "2026-11-06",
+              "bank": "Kaspi",
+              "accountId": "ACC-A",
+              "description": "Исправленная категория",
+              "normalizedDescription": "исправленная категория",
+              "amountMinor": 4250000,
+              "currency": "KZT",
+              "direction": "Debit",
+              "type": "Expense",
+              "fingerprint": "fp-r3",
+              "importId": "IMP-04"
+            }
+          ]
+        },
+        "options": {
+          "selectedDraftIds": [
+            "DRAFT-R3"
+          ],
+          "allowPartial": false,
+          "existing": [],
+          "now": "2026-12-02T09:00:00.000Z"
+        }
+      },
+      "expected": {
+        "transactionsCreated": [
+          "DRAFT-R3"
+        ],
+        "skipped": [],
+        "transactionStatus": "Confirmed"
+      }
+    },
+    {
+      "id": "CD-05",
+      "title": "Pending и Review подтверждаются вместе, выбор по умолчанию (все черновики)",
+      "tags": [
+        "pending",
+        "review",
+        "confirm",
+        "batch-decision"
+      ],
+      "input": {
+        "prepared": {
+          "importId": "IMP-05",
+          "report": {
+            "canAutoComplete": true,
+            "checks": []
+          },
+          "duplicates": [],
+          "drafts": [
+            {
+              "draftId": "DRAFT-P5",
+              "status": "Pending",
+              "validationErrors": [],
+              "validationWarnings": [],
+              "userComment": "",
+              "date": "2026-11-03",
+              "bank": "Kaspi",
+              "accountId": "ACC-A",
+              "description": "Зарплата тест",
+              "normalizedDescription": "зарплата тест",
+              "amountMinor": 17000000,
+              "currency": "KZT",
+              "direction": "Credit",
+              "type": "Income",
+              "fingerprint": "fp-p5",
+              "importId": "IMP-05"
+            },
+            {
+              "draftId": "DRAFT-R5",
+              "status": "Review",
+              "validationErrors": [],
+              "validationWarnings": [
+                "Требуется ручная проверка"
+              ],
+              "userComment": "",
+              "date": "2026-11-04",
+              "bank": "Kaspi",
+              "accountId": "ACC-A",
+              "description": "Неоднозначная операция",
+              "normalizedDescription": "неоднозначная операция",
+              "amountMinor": 11900000,
+              "currency": "KZT",
+              "direction": "Debit",
+              "type": "Expense",
+              "fingerprint": "fp-r5",
+              "importId": "IMP-05"
+            }
+          ]
+        },
+        "options": {
+          "allowPartial": false,
+          "existing": [],
+          "now": "2026-12-02T09:00:00.000Z"
+        }
+      },
+      "expected": {
+        "transactionsCreated": [
+          "DRAFT-P5",
+          "DRAFT-R5"
+        ],
+        "skipped": [],
+        "transactionStatus": "Confirmed"
+      }
+    },
+    {
+      "id": "CD-06",
+      "title": "validationErrors блокируют подтверждение и для Review, и для Pending",
+      "tags": [
+        "review",
+        "pending",
+        "validation-errors",
+        "must-not-confirm"
+      ],
+      "input": {
+        "prepared": {
+          "importId": "IMP-06",
+          "report": {
+            "canAutoComplete": true,
+            "checks": []
+          },
+          "duplicates": [],
+          "drafts": [
+            {
+              "draftId": "DRAFT-R6",
+              "status": "Review",
+              "validationErrors": [
+                "Сумма должна быть положительной"
+              ],
+              "validationWarnings": [
+                "Требуется ручная проверка"
+              ],
+              "userComment": "",
+              "date": "2026-11-04",
+              "bank": "Kaspi",
+              "accountId": "ACC-A",
+              "description": "Неоднозначная операция",
+              "normalizedDescription": "неоднозначная операция",
+              "amountMinor": 11900000,
+              "currency": "KZT",
+              "direction": "Debit",
+              "type": "Expense",
+              "fingerprint": "fp-r6",
+              "importId": "IMP-06"
+            },
+            {
+              "draftId": "DRAFT-P6",
+              "status": "Pending",
+              "validationErrors": [
+                "Некорректная дата"
+              ],
+              "validationWarnings": [],
+              "userComment": "",
+              "date": "2026-11-03",
+              "bank": "Kaspi",
+              "accountId": "ACC-A",
+              "description": "Зарплата тест",
+              "normalizedDescription": "зарплата тест",
+              "amountMinor": 17000000,
+              "currency": "KZT",
+              "direction": "Credit",
+              "type": "Income",
+              "fingerprint": "fp-p6",
+              "importId": "IMP-06"
+            }
+          ]
+        },
+        "options": {
+          "allowPartial": true,
+          "existing": [],
+          "now": "2026-12-02T09:00:00.000Z"
+        }
+      },
+      "expected": {
+        "transactionsCreated": [],
+        "skipped": [
+          {
+            "draftId": "DRAFT-R6",
+            "reason": "ValidationErrors"
+          },
+          {
+            "draftId": "DRAFT-P6",
+            "reason": "ValidationErrors"
+          }
+        ],
+        "mustNotWriteToTransactions": true
+      }
+    },
+    {
+      "id": "CD-07",
+      "title": "Review без дубликатного решения остаётся вне Transactions (нерешённый дубликат блокирует)",
+      "tags": [
+        "review",
+        "duplicate",
+        "must-not-confirm"
+      ],
+      "input": {
+        "prepared": {
+          "importId": "IMP-07",
+          "report": {
+            "canAutoComplete": true,
+            "checks": []
+          },
+          "duplicates": [
+            {
+              "draftId": "DRAFT-R7",
+              "decision": "Pending"
+            }
+          ],
+          "drafts": [
+            {
+              "draftId": "DRAFT-P7",
+              "status": "Pending",
+              "validationErrors": [],
+              "validationWarnings": [],
+              "userComment": "",
+              "date": "2026-11-03",
+              "bank": "Kaspi",
+              "accountId": "ACC-A",
+              "description": "Зарплата тест",
+              "normalizedDescription": "зарплата тест",
+              "amountMinor": 17000000,
+              "currency": "KZT",
+              "direction": "Credit",
+              "type": "Income",
+              "fingerprint": "fp-p7",
+              "importId": "IMP-07"
+            },
+            {
+              "draftId": "DRAFT-R7",
+              "status": "Review",
+              "validationErrors": [],
+              "validationWarnings": [
+                "Требуется ручная проверка"
+              ],
+              "userComment": "",
+              "date": "2026-11-04",
+              "bank": "Kaspi",
+              "accountId": "ACC-A",
+              "description": "Неоднозначная операция",
+              "normalizedDescription": "неоднозначная операция",
+              "amountMinor": 11900000,
+              "currency": "KZT",
+              "direction": "Debit",
+              "type": "Expense",
+              "fingerprint": "fp-r7",
+              "importId": "IMP-07"
+            }
+          ]
+        },
+        "options": {
+          "allowPartial": false,
+          "existing": [],
+          "now": "2026-12-02T09:00:00.000Z"
+        }
+      },
+      "expected": {
+        "transactionsCreated": [
+          "DRAFT-P7"
+        ],
+        "skipped": [
+          {
+            "draftId": "DRAFT-R7",
+            "reason": "Duplicate"
+          }
+        ],
+        "transactionStatus": "Confirmed"
+      }
+    }
+  ]
+}

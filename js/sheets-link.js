@@ -1,0 +1,55 @@
+// Связка «сессия Google -> Google Sheets» для разделов каркаса (задача К1).
+// ui/ не знает о токене и сети (это проверяют тесты), поэтому токен и fetch подключаются здесь,
+// а разделы «Импорт» и «Операции» получают готовые функции: loadTransactions и onConfirm.
+//
+// - Клиент Sheets создаётся один раз и лениво (при первом обращении): им пользуются и проверка таблицы,
+//   и список операций, и запись пачки, так что очередь записи у них общая.
+// - Токен не копируется: клиент берёт его у auth перед каждым запросом (getAccessToken).
+// - Запись идёт через commitImport из js/import-commit.js (по умолчанию). Явный commitImport: null
+//   отключает запись: onConfirm не определён и кнопка подтверждения в разделе «Импорт» не включается.
+import { createSheetsApi } from './sheets-api.js';
+import { commitImport as defaultCommitImport } from './import-commit.js';
+import { loadPossibleDuplicates as loadPairs, resolvePossibleDuplicate } from './duplicate-review.js';
+import { CONFIG } from './config.js';
+
+/**
+ * @param {Object} deps
+ * @param {{ getAccessToken: () => (string|null) }} deps.auth  источник токена (js/auth.js)
+ * @param {Object} [deps.config]        { SPREADSHEET_ID }
+ * @param {Function} [deps.fetchImpl]   по умолчанию fetch браузера
+ * @param {Function} [deps.createApi]   по умолчанию createSheetsApi (для тестов)
+ * @param {Function|null} [deps.commitImport]  ({ sheetsApi, preview, fileInfo, now }) => Promise<{ importId, importStatus, importedCount, duplicateCount }>;
+ *   по умолчанию commitImport из js/import-commit.js, null отключает запись
+ * @param {() => Date} [deps.now]       часы; commitImport получает Date, как confirmDrafts в js/import-queue.js
+ */
+export function createSheetsLink({
+  auth, config = CONFIG, fetchImpl, createApi = createSheetsApi, commitImport = defaultCommitImport, now = () => new Date(),
+} = {}) {
+  if (!auth || typeof auth !== 'object') throw new TypeError('auth обязателен');
+  let api = null;
+
+  /** Клиент Sheets. Ошибки настройки выбрасываются здесь, при первом обращении, а не при создании связки. */
+  function getApi() {
+    if (api) return api;
+    const spreadsheetId = config?.SPREADSHEET_ID;
+    if (typeof spreadsheetId !== 'string' || !spreadsheetId.trim()) throw new TypeError('SPREADSHEET_ID не задан');
+    if (typeof auth.getAccessToken !== 'function') throw new TypeError('auth.getAccessToken недоступен');
+    const request = fetchImpl ?? globalThis.fetch?.bind(globalThis);
+    if (typeof request !== 'function') throw new TypeError('fetch недоступен');
+    api = createApi({ spreadsheetId, getAccessToken: () => auth.getAccessToken(), fetchImpl: request });
+    return api;
+  }
+
+  /** То же, что readSheet('Transactions'): { rows: [{ rowNumber, values }] }. Отклоняется, а не бросает синхронно. */
+  const loadTransactions = async () => getApi().readSheet('Transactions');
+
+  const onConfirm = typeof commitImport === 'function'
+    ? ({ preview, fileInfo }) => commitImport({ sheetsApi: getApi(), preview, fileInfo, now: now() })
+    : undefined;
+
+  // W17: возможные дубликаты и решение по паре (раздел «Операции»).
+  const loadPossibleDuplicates = async () => loadPairs(getApi());
+  const resolveDuplicate = async ({ duplicateCheckId, decision }) => resolvePossibleDuplicate({ sheetsApi: getApi(), duplicateCheckId, decision, now: now() });
+
+  return Object.freeze({ getApi, loadTransactions, onConfirm, loadPossibleDuplicates, resolveDuplicate });
+}

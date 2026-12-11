@@ -1,0 +1,436 @@
+[
+  {
+    "CategoryID": "housing",
+    "Name": "Жильё",
+    "ParentCategoryID": null,
+    "Type": "Expense",
+    "IsActive": true
+  },
+  {
+    "CategoryID": "housing_01",
+    "Name": "Аренда",
+    "ParentCategoryID": "housing",
+    "Type": "Expense",
+    "IsActive": true
+  },
+  {
+    "CategoryID": "housing_02",
+    "Name": "Коммунальные услуги",
+    "ParentCategoryID": "housing",
+    "Type": "Expense",
+    "IsActive": true
+  },
+  {
+    "CategoryID": "housing_03",
+    "Name": "Ремонт",
+    "ParentCategoryID": "housing",
+    "Type": "Expense",
+    "IsActive": true
+  },
+  {
+    "CategoryID": "housing_04",
+    "Name": "Мебель и обустройство",
+    "ParentCategoryID": "housing",
+    "Type": "Expense",
+    "IsActive": true
+  },
+  {
+    "CategoryID": "groceries",
+    "Name": "Продукты",
+    "ParentCategoryID": null,
+    "Type": "Expense",
+    "IsActive": true
+  },
+  {
+    "CategoryID": "groceries_01",
+    "Name": "Супермаркеты",
+    "ParentCategoryID": "groceries",
+    "Type": "Expense",
+    "IsActive": true
+  },
+  {
+    "CategoryID": "groceries_02",
+    "Name": "Рынок",
+    "ParentCategoryID": "groceries",
+    "Type": "Expense",
+    "IsActive": true
+  },
+  {
+    "CategoryID": "groceries_03",
+    "Name": "Мини-маркеты",
+    "ParentCategoryID": "groceries",
+    "Type": "Expense",
+    "IsActive": true
+  },
+  {
+    "CategoryID": "dining_out",
+    "Name": "Питание вне дома",
+    "ParentCategoryID": null,
+    "Type": "Expense",
+    "IsActive": true
+  },
+  {
+    "CategoryID": "dining_out_01",
+    "Name": "Кафе и рестораны",
+    "ParentCategoryID": "dining_out",
+    "Type": "Expense",
+    "IsActive": true
+  },
+  {
+    "CategoryID": "dining_out_02",
+    "Name": "Доставка еды",
+    "ParentCategoryID": "dining_out",
+    "Type": "Expense",
+    "IsActive": true
+  },
+  {
+    "CategoryID": "dining_out_03",
+    "Name": "Кофе и перекусы",
+    "ParentCategoryID": "dining_out",
+    "Type": "Expense",
+    "IsActive": true
+  },
+  {
+    "CategoryID": "transport",
+    "Name": "Транспорт",
+    "ParentCategoryID": null,
+    "Type": "Expense",
+    "IsActive": true
+  },
+  {
+    "CategoryID": "transport_01",
+    "Name": "Такси",
+    "ParentCategoryID": "transport",
+    "Type": "Expense",
+    "IsActive": true
+  },
+  {
+    "CategoryID": "transport_02",
+    "Name": "Общественный транспорт",
+    "ParentCategoryID": "transport",
+    "Type": "Expense",
+    "IsActive": true
+  },
+  {
+    "CategoryID": "transport_03",
+    "Name": "Топливо",
+    "ParentCategoryID": "transport",
+    "Type": "Expense",
+    "IsActive": true
+  },
+  {
+    "CategoryID": "transport_04",
+    "Name": "Парковка",
+    "ParentCategoryID": "transport",
+    "Type": "Expense",
+    "IsActive": true
+  },
+  {
+    "CategoryID": "transport_05",
+    "Name": "Обслуживание автомобиля",
+    "ParentCategoryID": "transport",
+    "Type": "Expense",
+    "IsActive": true
+  },
+  {
+    "CategoryID": "home_living",
+    "Name": "Дом и быт",
+    "ParentCategoryID": null,
+    "Type": "Expense",
+    "IsActive": true
+  },
+  {
+    "CategoryID": "home_living_01",
+    "Name": "Хозяйственные товары",
+    "ParentCategoryID": "home_living",
+    "Type": "Expense",
+    "IsActive": true
+  },
+  {
+    "CategoryID": "home_living_02",
+    "Name": "Бытовая техника",
+    "ParentCategoryID": "home_living",
+    "Type": "Expense",
+    "IsActive": true
+  },
+  {
+    "CategoryID": "home_living_03",
+    "Name": "Услуги для дома",
+    "ParentCategoryID": "home_living",
+    "Type": "Expense",
+    "IsActive": true
+  },
+  {
+    "CategoryID": "health",
+    "Name": "Здоровье",
+    "ParentCategoryID": null,
+    "Type": "Expense",
+    "IsActive": true
+  },
+  {
+    "CategoryID": "health_01",
+    "Name": "Аптека",
+    "ParentCategoryID": "health",
+    "Type": "Expense",
+    "IsActive": true
+  },
+  {
+    "CategoryID": "health_02",
+    "Name": "Врачи и анализы",
+    "ParentCategoryID": "health",
+    "Type": "Expense",
+    "IsActive": true
+  },
+  {
+    "CategoryID": "health_03",
+    "Name": "Стоматология",
+    "ParentCategoryID": "health",
+    "Type": "Expense",
+    "IsActive": true
+  },
+  {
+    "CategoryID": "personal",
+    "Name": "Личное",
+    "ParentCategoryID": null,
+    "Type": "Expense",
+    "IsActive": true
+  },
+  {
+    "CategoryID": "personal_01",
+    "Name": "Одежда и обувь",
+    "ParentCategoryID": "personal",
+    "Type": "Expense",
+    "IsActive": true
+  },
+  {
+    "CategoryID": "personal_02",
+    "Name": "Уход",
+    "ParentCategoryID": "personal",
+    "Type": "Expense",
+    "IsActive": true
+  },
+  {
+    "CategoryID": "personal_03",
+    "Name": "Электроника",
+    "ParentCategoryID": "personal",
+    "Type": "Expense",
+    "IsActive": true
+  },
+  {
+    "CategoryID": "personal_04",
+    "Name": "Личные покупки",
+    "ParentCategoryID": "personal",
+    "Type": "Expense",
+    "IsActive": true
+  },
+  {
+    "CategoryID": "connectivity_subscriptions",
+    "Name": "Связь и подписки",
+    "ParentCategoryID": null,
+    "Type": "Expense",
+    "IsActive": true
+  },
+  {
+    "CategoryID": "connectivity_subscriptions_01",
+    "Name": "Мобильная связь",
+    "ParentCategoryID": "connectivity_subscriptions",
+    "Type": "Expense",
+    "IsActive": true
+  },
+  {
+    "CategoryID": "connectivity_subscriptions_02",
+    "Name": "Интернет",
+    "ParentCategoryID": "connectivity_subscriptions",
+    "Type": "Expense",
+    "IsActive": true
+  },
+  {
+    "CategoryID": "connectivity_subscriptions_03",
+    "Name": "Цифровые подписки",
+    "ParentCategoryID": "connectivity_subscriptions",
+    "Type": "Expense",
+    "IsActive": true
+  },
+  {
+    "CategoryID": "family",
+    "Name": "Семья / Family",
+    "ParentCategoryID": null,
+    "Type": "Expense",
+    "IsActive": true
+  },
+  {
+    "CategoryID": "family_01",
+    "Name": "Поддержка семьи",
+    "ParentCategoryID": "family",
+    "Type": "Expense",
+    "IsActive": true
+  },
+  {
+    "CategoryID": "family_02",
+    "Name": "Совместные расходы",
+    "ParentCategoryID": "family",
+    "Type": "Expense",
+    "IsActive": true
+  },
+  {
+    "CategoryID": "family_03",
+    "Name": "Подарки",
+    "ParentCategoryID": "family",
+    "Type": "Expense",
+    "IsActive": true
+  },
+  {
+    "CategoryID": "education_development",
+    "Name": "Развитие и образование",
+    "ParentCategoryID": null,
+    "Type": "Expense",
+    "IsActive": true
+  },
+  {
+    "CategoryID": "education_development_01",
+    "Name": "Курсы",
+    "ParentCategoryID": "education_development",
+    "Type": "Expense",
+    "IsActive": true
+  },
+  {
+    "CategoryID": "education_development_02",
+    "Name": "Книги и материалы",
+    "ParentCategoryID": "education_development",
+    "Type": "Expense",
+    "IsActive": true
+  },
+  {
+    "CategoryID": "education_development_03",
+    "Name": "Обучение",
+    "ParentCategoryID": "education_development",
+    "Type": "Expense",
+    "IsActive": true
+  },
+  {
+    "CategoryID": "leisure_entertainment",
+    "Name": "Отдых и развлечения",
+    "ParentCategoryID": null,
+    "Type": "Expense",
+    "IsActive": true
+  },
+  {
+    "CategoryID": "leisure_entertainment_01",
+    "Name": "Кино и мероприятия",
+    "ParentCategoryID": "leisure_entertainment",
+    "Type": "Expense",
+    "IsActive": true
+  },
+  {
+    "CategoryID": "leisure_entertainment_02",
+    "Name": "Хобби",
+    "ParentCategoryID": "leisure_entertainment",
+    "Type": "Expense",
+    "IsActive": true
+  },
+  {
+    "CategoryID": "leisure_entertainment_03",
+    "Name": "Спорт и досуг",
+    "ParentCategoryID": "leisure_entertainment",
+    "Type": "Expense",
+    "IsActive": true
+  },
+  {
+    "CategoryID": "travel",
+    "Name": "Путешествия",
+    "ParentCategoryID": null,
+    "Type": "Expense",
+    "IsActive": true
+  },
+  {
+    "CategoryID": "travel_01",
+    "Name": "Билеты",
+    "ParentCategoryID": "travel",
+    "Type": "Expense",
+    "IsActive": true
+  },
+  {
+    "CategoryID": "travel_02",
+    "Name": "Проживание",
+    "ParentCategoryID": "travel",
+    "Type": "Expense",
+    "IsActive": true
+  },
+  {
+    "CategoryID": "travel_03",
+    "Name": "Местный транспорт",
+    "ParentCategoryID": "travel",
+    "Type": "Expense",
+    "IsActive": true
+  },
+  {
+    "CategoryID": "travel_04",
+    "Name": "Прочие расходы поездки",
+    "ParentCategoryID": "travel",
+    "Type": "Expense",
+    "IsActive": true
+  },
+  {
+    "CategoryID": "financial_expenses",
+    "Name": "Финансовые расходы",
+    "ParentCategoryID": null,
+    "Type": "Expense",
+    "IsActive": true
+  },
+  {
+    "CategoryID": "financial_expenses_01",
+    "Name": "Банковские комиссии",
+    "ParentCategoryID": "financial_expenses",
+    "Type": "Expense",
+    "IsActive": true
+  },
+  {
+    "CategoryID": "financial_expenses_02",
+    "Name": "Проценты и обслуживание",
+    "ParentCategoryID": "financial_expenses",
+    "Type": "Expense",
+    "IsActive": true
+  },
+  {
+    "CategoryID": "other",
+    "Name": "Прочее",
+    "ParentCategoryID": null,
+    "Type": "Expense",
+    "IsActive": true
+  },
+  {
+    "CategoryID": "other_01",
+    "Name": "Покупки без определённой категории",
+    "ParentCategoryID": "other",
+    "Type": "Expense",
+    "IsActive": true
+  },
+  {
+    "CategoryID": "salary",
+    "Name": "Зарплата",
+    "ParentCategoryID": null,
+    "Type": "Income",
+    "IsActive": true
+  },
+  {
+    "CategoryID": "bonuses",
+    "Name": "Премия и бонусы",
+    "ParentCategoryID": null,
+    "Type": "Income",
+    "IsActive": true
+  },
+  {
+    "CategoryID": "side_income",
+    "Name": "Подработка",
+    "ParentCategoryID": null,
+    "Type": "Income",
+    "IsActive": true
+  },
+  {
+    "CategoryID": "other_income",
+    "Name": "Прочие поступления",
+    "ParentCategoryID": null,
+    "Type": "Income",
+    "IsActive": true
+  }
+]

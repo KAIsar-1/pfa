@@ -1,0 +1,55 @@
+# Dependencies
+node_modules/
+**/node_modules/
+
+# Private data and real bank statements
+private/
+**/private/
+*.pdf
+*.PDF
+seeds/rules.private.csv
+**/rules.private.csv
+
+# Financial exports and source files
+*.csv
+*.xlsx
+*.xls
+*.ofx
+*.qif
+
+# Allow only reviewed public seed CSVs
+!seeds/
+!seeds/Categories.csv
+!seeds/Rules.csv
+!seeds/rules.private.example.csv
+
+# Golden datasets and source-derived extracted PDF data are not public
+*golden*
+*Golden*
+*GOLDEN*
+*positioned-pages*
+*positioned_pages*
+
+# Fixtures: allow only the synthetic public demo fixture
+fixtures/**
+!fixtures/
+!fixtures/public/
+!fixtures/public/demo.positioned-pages.json
+!fixtures/public/README.md
+
+tests/fixtures/**
+
+# Environment and secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Logs and temporary files
+*.log
+*.tmp
+*.bak
+test-result.txt
+.DS_Store
+Thumbs.db

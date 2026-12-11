@@ -1,0 +1,613 @@
+/** Google Sheets API adapter. fetch/token are injected; no UI/parser dependencies. */
+import { coerceSheetValue, mapSheetRow } from './sheets-mapper.js';
+
+export const SHEET_SCHEMAS = Object.freeze({
+  Transactions: Object.freeze(['TransactionID','SourceTransactionID','Date','Time','Bank','AccountID','Description','NormalizedDescription','Merchant','Amount','Currency','Direction','Type','CategoryID','SubcategoryID','TransferID','RelatedTransactionID','Fingerprint','ImportID','Comment','Status','CreatedAt','UpdatedAt','RelationshipStatus']),
+  ChangeLog: Object.freeze(['ChangeID','ChangeGroupID','EntityType','EntityID','TransactionID','Field','OldValue','NewValue','ChangeType','ChangedAt','ChangedBy','Source','RelatedEntityType','RelatedEntityID','Reason']),
+  ImportLog: Object.freeze(['ImportID','Bank','AccountID','Filename','FileHash','FileSize','ImportDate','PeriodStart','PeriodEnd','ParserVersion','SchemaVersion','ExpectedTransactionCount','RecognizedTransactionCount','UnrecognizedRowCount','TotalDebit','TotalCredit','StatementTotal','StatementBalance','BalanceMismatch','ImportedCount','DuplicateCount','ErrorCount','WarningCount','ImportStatus','Warnings','CreatedAt']),
+  ImportDuplicates: Object.freeze(['DuplicateCheckID','ImportID','DraftID','ExistingTransactionID','ExistingImportID','MatchMethod','MatchScore','MatchDetails','Decision','ReviewedAt','Comment']),
+  Categories: Object.freeze(['CategoryID','Name','ParentCategoryID','Type','IsActive']),
+  Accounts: Object.freeze(['AccountID','Bank','AccountName','Currency','IsActive']),
+  Transfers: Object.freeze(['TransferID','FromTransactionID','ToTransactionID','Amount','Currency','Status','ConfirmedAt','ConfirmedBy','CreatedAt','UpdatedAt']),
+  Budgets: Object.freeze(['BudgetID','Month','CategoryID','Limit','Currency']),
+  Rules: Object.freeze(['RuleID','MatchType','Field','Pattern','Direction','CategoryID','SubcategoryID','Priority','Confidence','RequiresReview','IsActive','CreatedBy','UpdatedAt','UpdatedBy']),
+  Settings: Object.freeze(['SchemaVersion','ApplicationVersion','DefaultCurrency','LastSync','UserPreferences']),
+});
+export const SHEET_ORDER = Object.freeze(Object.keys(SHEET_SCHEMAS));
+export const SCHEMA_VERSION = '1.3';
+const DEFAULT_BASE_URL = 'https://sheets.googleapis.com/v4';
+const DEFAULT_SHEET_NAMES = new Set(['Sheet1', 'Лист1']);
+const READ_RETRY_LIMIT = 3;
+const BOOLEAN_COLUMNS = new Set(['IsActive', 'RequiresReview']);
+const DECIMAL_COLUMNS = new Set(['MatchScore', 'Confidence']);
+const INTEGER_COLUMNS = new Set([
+  'Amount', 'FileSize', 'ExpectedTransactionCount', 'RecognizedTransactionCount',
+  'UnrecognizedRowCount', 'TotalDebit', 'TotalCredit', 'StatementTotal',
+  'StatementBalance', 'BalanceMismatch', 'ImportedCount', 'DuplicateCount',
+  'ErrorCount', 'WarningCount', 'Limit', 'Priority',
+]);
+
+export class SheetsApiError extends Error {
+  constructor(code, message, { status = null, details = null, retryAllowed = false } = {}) {
+    super(message);
+    this.name = 'SheetsApiError';
+    this.code = code;
+    this.status = status;
+    this.details = details;
+    this.retryAllowed = retryAllowed;
+  }
+}
+
+export function validateSheetHeaders(sheetName, actualHeaders) {
+  const expected = SHEET_SCHEMAS[sheetName];
+  if (!expected) return { ok: false, code: 'UNKNOWN_SHEET', expected: null, actual: actualHeaders ?? [] };
+  const actual = Array.isArray(actualHeaders) ? actualHeaders : [];
+  const missing = expected.filter((header, index) => actual[index] !== header);
+  const extra = actual.slice(expected.length).filter((value) => value !== '');
+  return { ok: missing.length === 0 && extra.length === 0, code: missing.length || extra.length ? 'SCHEMA_MISMATCH' : null, expected: [...expected], actual: [...actual], missing, extra };
+}
+function columnName(index) {
+  let n = index + 1; let result = '';
+  while (n > 0) { const r = (n - 1) % 26; result = String.fromCharCode(65 + r) + result; n = Math.floor((n - 1) / 26); }
+  return result;
+}
+function encodeRange(range) {
+  const bang = range.indexOf('!');
+  if (bang < 0) return encodeURIComponent(range);
+  const sheet = range.slice(0, bang).replace(/^'|'$/g, '').replace(/'/g, "''");
+  return `${encodeURIComponent(`'${sheet}'`)}!${encodeURIComponent(range.slice(bang + 1)).replace(/%3A/gi, ':')}`;
+}
+function normalizeCell(value) { return value == null ? '' : value; }
+// Compare cell values in the same typed representation regardless of how a Sheets
+// mock/provider serializes them (for example 125 vs "125", true vs "TRUE").
+// Empty cells remain empty: Rules.Priority's read-time default must not turn a
+// physically blank cell into a false write conflict.
+function canonicalRowValues(sheetName, row) {
+  const headers = SHEET_SCHEMAS[sheetName];
+  const values = Array.isArray(row) ? row : headers.map((header) => row?.[header]);
+  if (values.length !== headers.length) return null;
+  return headers.map((header, index) => {
+    const value = values[index];
+    if (value == null || value === '') return '';
+    return coerceSheetValue(header, value, { sheetName });
+  });
+}
+function rowsEqual(sheetName, left, right) {
+  const a = canonicalRowValues(sheetName, left);
+  const b = canonicalRowValues(sheetName, right);
+  return a !== null && b !== null && JSON.stringify(a) === JSON.stringify(b);
+}
+function isBlankGrid(values) { return !Array.isArray(values) || !values.some((row) => Array.isArray(row) && row.some((cell) => cell !== '' && cell !== null && cell !== undefined)); }
+function safeHttpError(status) {
+  if (status === 401) return new SheetsApiError('AUTH_REQUIRED', 'Сессия Google истекла. Повторно авторизуйтесь; запись не повторялась.', { status });
+  if (status === 403) return new SheetsApiError('ACCESS_DENIED', 'Нет прав на выбранную Google-таблицу или отсутствует необходимое разрешение. Проверьте аккаунт Google и права редактора.', { status });
+  if (status === 404) return new SheetsApiError('SPREADSHEET_NOT_FOUND', 'Google-таблица не найдена или недоступна по указанному ID.', { status });
+  if (status === 429) return new SheetsApiError('RATE_LIMITED', 'Google Sheets ограничил запросы. Запись автоматически не повторяется.', { status, retryAllowed: false });
+  // W20: 5xx on a read means Google is temporarily unavailable; nothing was written by this request.
+  if (status >= 500) return new SheetsApiError('SERVICE_UNAVAILABLE', `Сервис Google временно недоступен (HTTP ${status}).`, { status });
+  return new SheetsApiError('HTTP_ERROR', `Google Sheets API вернул HTTP ${status}. Подробности ответа скрыты.`, { status });
+}
+function isUnknownWrite(error) { return error?.code === 'UNKNOWN_WRITE_RESULT'; }
+
+export function createSheetsApi({
+  spreadsheetId, getAccessToken, fetchImpl, sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+  baseUrl = DEFAULT_BASE_URL, now = () => new Date().toISOString(), timeoutMs = 15000,
+} = {}) {
+  if (typeof spreadsheetId !== 'string' || !spreadsheetId) throw new TypeError('spreadsheetId is required');
+  if (typeof getAccessToken !== 'function') throw new TypeError('getAccessToken must be a function');
+  if (typeof fetchImpl !== 'function') throw new TypeError('fetchImpl must be a function');
+  const root = `${baseUrl.replace(/\/$/, '')}/spreadsheets/${encodeURIComponent(spreadsheetId)}`;
+  let writeQueue = Promise.resolve();
+  // W19: sheet IDs for appendCells. Read once per client; reset when initialization changes sheets.
+  let sheetIdCache = null;
+  async function sheetIdOf(sheetName) {
+    if (!sheetIdCache?.has(sheetName)) {
+      const metadata = await spreadsheetMetadata();
+      sheetIdCache = new Map((metadata.sheets ?? []).map((sheet) => [sheet.properties?.title, sheet.properties?.sheetId]));
+    }
+    const sheetId = sheetIdCache.get(sheetName);
+    if (!Number.isInteger(sheetId)) throw new SheetsApiError('UNKNOWN_SHEET', `Лист ${sheetName} не найден в таблице.`);
+    return sheetId;
+  }
+  // RAW semantics for appendCells: strings stay literal text (never formulas or parsed dates),
+  // numbers and booleans stay native, an empty value leaves the cell empty.
+  const toCellData = (value) => {
+    if (value === '' || value == null) return {};
+    if (typeof value === 'number') return { userEnteredValue: { numberValue: value } };
+    if (typeof value === 'boolean') return { userEnteredValue: { boolValue: value } };
+    return { userEnteredValue: { stringValue: String(value) } };
+  };
+
+  async function request(url, { method = 'GET', body, readOnly = method === 'GET' } = {}) {
+    let attempt = 0;
+    while (true) {
+      // Token-provider failures are authentication failures, not transport/write failures.
+      // Keep them outside the fetch error classifier and preserve the original error.
+      const accessToken = await getAccessToken();
+      if (typeof accessToken !== 'string' || !accessToken.trim()) {
+        throw new SheetsApiError('AUTH_REQUIRED', 'Не удалось получить действующий токен Google. Повторно авторизуйтесь.');
+      }
+      const controller = new AbortController();
+      let timeout;
+      try {
+        // The deadline covers both receiving response headers and consuming the
+        // response body. Clearing it after fetch() alone leaves response.json()
+        // able to hang forever on a stalled body stream.
+        const responseAndPayload = (async () => {
+          const response = await fetchImpl(url, {
+            method,
+            headers: { Authorization: `Bearer ${accessToken}`, ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
+            ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+            signal: controller.signal,
+          });
+          let payload = null;
+          if (response.status !== 204) {
+            try {
+              payload = await response.json();
+            } catch (error) {
+              // A timeout aborts the whole request, including body consumption;
+              // do not swallow that abort as an ordinary malformed JSON body.
+              if (controller.signal.aborted) throw error;
+              payload = null;
+            }
+          }
+          return { response, payload };
+        })();
+        const timedOut = new Promise((_, reject) => {
+          timeout = setTimeout(() => {
+            controller.abort();
+            reject(new Error('timeout'));
+          }, timeoutMs);
+        });
+        const { response, payload } = await Promise.race([responseAndPayload, timedOut]);
+        clearTimeout(timeout);
+        if (response.ok) return payload ?? {};
+        if (!readOnly && response.status >= 500) {
+          throw new SheetsApiError('UNKNOWN_WRITE_RESULT', 'Сервер вернул ошибку после запроса записи. Результат неизвестен; требуется сверка по UUID.');
+        }
+        const error = safeHttpError(response.status);
+        if (readOnly && response.status === 429 && attempt < READ_RETRY_LIMIT - 1) {
+          await sleep(250 * (2 ** attempt)); attempt += 1; continue;
+        }
+        throw error;
+      } catch (error) {
+        clearTimeout(timeout);
+        if (error instanceof SheetsApiError) throw error;
+        throw new SheetsApiError(readOnly ? 'NETWORK_TIMEOUT_OR_ERROR' : 'UNKNOWN_WRITE_RESULT', readOnly
+          ? 'Не удалось прочитать Google Sheets: сеть недоступна или истёк таймаут.'
+          : 'Результат записи неизвестен из-за сетевой ошибки или таймаута. Перед любым повтором требуется сверка по UUID.');
+      }
+    }
+  }
+  async function readValues(range) {
+    const query = new URLSearchParams({ valueRenderOption: 'UNFORMATTED_VALUE' });
+    return request(`${root}/values/${encodeRange(range)}?${query}`, { method: 'GET', readOnly: true });
+  }
+  async function readValuesBatch(ranges) {
+    const query = new URLSearchParams();
+    for (const range of ranges) query.append('ranges', range);
+    query.set('valueRenderOption', 'UNFORMATTED_VALUE');
+    return request(`${root}/values:batchGet?${query}`, { method: 'GET', readOnly: true });
+  }
+  function toRowValues(sheetName, row) {
+    const headers = SHEET_SCHEMAS[sheetName];
+    if (!headers) throw new SheetsApiError('UNKNOWN_SHEET', `Неизвестный лист: ${sheetName}`);
+    if (!Array.isArray(row) && (!row || typeof row !== 'object')) {
+      throw new SheetsApiError('INVALID_ROW', `${sheetName}: строка должна быть объектом или массивом значений.`);
+    }
+    if (Array.isArray(row) && row.length !== headers.length) {
+      throw new SheetsApiError('INVALID_ROW', `${sheetName}: ожидалось ${headers.length} колонок, получено ${row.length}.`);
+    }
+    if (!Array.isArray(row)) {
+      const unknown = Object.keys(row).filter((key) => !headers.includes(key));
+      if (unknown.length) throw new SheetsApiError('UNKNOWN_COLUMNS', `Неизвестные колонки ${sheetName}: ${unknown.join(', ')}.`);
+    }
+    return headers.map((header, index) => {
+      const value = normalizeCell(Array.isArray(row) ? row[index] : row[header]);
+      try {
+        // Validate/coerce at the API boundary before any request can be sent.
+        // Boolean values stay native booleans with valueInputOption=RAW.
+        return value === '' ? '' : coerceSheetValue(header, value, { sheetName });
+      } catch (error) {
+        throw new SheetsApiError('INVALID_ROW', `${sheetName}.${header}: ${error.message || 'некорректное значение'}`, {
+          details: { sheetName, column: header },
+        });
+      }
+    });
+  }
+  async function readSheet(sheetName, { range = null } = {}) {
+    const headersExpected = SHEET_SCHEMAS[sheetName];
+    if (!headersExpected) throw new SheetsApiError('UNKNOWN_SHEET', `Неизвестный лист: ${sheetName}`);
+    const result = await readValues(range ?? `${sheetName}!A1:${columnName(headersExpected.length - 1)}`);
+    const grid = Array.isArray(result.values) ? result.values : [];
+    const headers = grid[0] ?? [];
+    const schema = validateSheetHeaders(sheetName, headers);
+    if (!grid.length || !schema.ok) throw new SheetsApiError('SCHEMA_MISMATCH', `Заголовки листа ${sheetName} не соответствуют контракту. Запись заблокирована.`, { details: { code: schema.code, missing: schema.missing, extra: schema.extra } });
+    const isBlankCell = (cell) => cell == null || (typeof cell === 'string' && cell.trim() === '');
+    const rows = [];
+    grid.slice(1).forEach((cells, index) => {
+      // W11: a fully blank row (cleared by hand) is not a record. It is skipped; the other rows keep
+      // their real rowNumber, which updates by row number rely on.
+      if (!Array.isArray(cells) || cells.every(isBlankCell)) return;
+      const raw = {};
+      headersExpected.forEach((header, columnIndex) => { raw[header] = cells[columnIndex] ?? ''; });
+      let mapped;
+      try { mapped = mapSheetRow(sheetName, raw); } catch (error) {
+        // W20: the sheet, row and column name (never the cell value) let the user find the cell.
+        const field = headersExpected.find((header) => { try { coerceSheetValue(header, raw[header], { sheetName }); return false; } catch { return true; } }) ?? null;
+        throw new SheetsApiError('INVALID_SHEET_VALUE', `Лист ${sheetName}, строка ${index + 2}: ${error.message || 'некорректное значение'}`, { details: { sheetName, rowNumber: index + 2, field } });
+      }
+      rows.push({ rowNumber: index + 2, values: mapped, rawValues: raw });
+    });
+    return { sheetName, headers: [...headers], rows, values: grid };
+  }
+
+  async function appendRowsBatch(sheetName, rows) {
+    const headers = SHEET_SCHEMAS[sheetName];
+    if (!headers) throw new SheetsApiError('UNKNOWN_SHEET', `Неизвестный лист: ${sheetName}`);
+    if (!Array.isArray(rows) || rows.length === 0) throw new SheetsApiError('EMPTY_BATCH', 'Пакет строк для добавления пуст.');
+    const values = rows.map((row) => toRowValues(sheetName, row));
+    const keyColumn = headers[0];
+    const keys = rows.map((row, index) => String(Array.isArray(row) ? row[0] ?? '' : row?.[keyColumn] ?? ''));
+    if (keys.some((key) => !key)) throw new SheetsApiError('INVALID_KEY', `Каждая добавляемая строка должна содержать ${keyColumn}.`);
+    if (new Set(keys).size !== keys.length) throw new SheetsApiError('DUPLICATE_KEY', `Пакет содержит повторяющийся ключ ${keyColumn}.`);
+    // W19: values.append picks the "table" to extend by itself. With a blank row and a column that is
+    // empty in every data row (Comment) it extended the block to the right and wrote rows from column U.
+    // appendCells always adds rows after the last row with data in the sheet, starting at column A.
+    const url = `${root}:batchUpdate`;
+    const verifyBatch = async (current) => {
+      const matches = keys.map((key) => current.rows.filter(({ values: value }) => String(value[keyColumn] ?? '') === key));
+      return matches.every((found, index) => found.length === 1 &&
+        rowsEqual(sheetName, found[0].rawValues, values[index]));
+    };
+    const execute = async () => {
+      const existing = await readSheet(sheetName);
+      const existingKeys = existing.rows.map(({ values: value }) => String(value[keyColumn] ?? ''));
+      const duplicates = keys.filter((key) => existingKeys.includes(key));
+      if (duplicates.length) throw new SheetsApiError('DUPLICATE_KEY', `Ключ ${keyColumn} уже существует. Дублирующие строки не добавлены.`, { details: { duplicateCount: duplicates.length } });
+      try {
+        const sheetId = await sheetIdOf(sheetName);
+        await request(url, { method: 'POST', readOnly: false, body: { requests: [{ appendCells: { sheetId, rows: values.map((row) => ({ values: row.map(toCellData) })), fields: 'userEnteredValue' } }] } });
+        let verified;
+        try { verified = await readSheet(sheetName); } catch {
+          throw new SheetsApiError('APPEND_VERIFICATION_UNKNOWN', 'Пакет отправлен; результат записи неизвестен, контрольное чтение не удалось. Не повторяйте запись до сверки по UUID.', { details: { writeOutcome: 'UNKNOWN', verificationErrorCode: 'READ_FAILED' } });
+        }
+        if (!await verifyBatch(verified)) throw new SheetsApiError('APPEND_POST_WRITE_CONFLICT', 'После добавления ключи или значения не прошли контрольную проверку. Автоматическая перезапись запрещена.');
+        return { ok: true, sheetName, appendedRows: rows.length, updatedRange: null, recoveredAfterUnknownResult: false };
+      } catch (error) {
+        if (!isUnknownWrite(error)) throw error;
+        let current;
+        try {
+          current = await readSheet(sheetName);
+        } catch (verificationError) {
+          throw new SheetsApiError('APPEND_VERIFICATION_UNKNOWN', 'Пакет отправлен; результат записи неизвестен, контрольное чтение после сбоя записи также не удалось. Не повторяйте запись до ручной сверки по UUID.', {
+            details: { writeOutcome: 'UNKNOWN', verificationErrorCode: verificationError?.code ?? 'READ_FAILED' },
+          });
+        }
+        if (await verifyBatch(current)) return { ok: true, sheetName, appendedRows: rows.length, updatedRange: null, recoveredAfterUnknownResult: true };
+        throw new SheetsApiError('WRITE_RESULT_CONFLICT', 'После неизвестного результата записи состояние не совпало с отправленным пакетом. Автоматический повтор запрещён.', { details: { requestedCount: keys.length, writeOutcome: 'UNKNOWN' } });
+      }
+    };
+    const result = writeQueue.then(execute, execute); writeQueue = result.then(() => undefined, () => undefined); return result;
+  }
+
+  // A key or version mismatch stops the write; no automatic overwrite or merge is attempted.
+  async function updateRowOptimistic(sheetName, { keyColumn, keyValue, expectedUpdatedAt, changes, openedRecord = null } = {}) {
+    const headers = SHEET_SCHEMAS[sheetName];
+    if (!headers) throw new SheetsApiError('UNKNOWN_SHEET', `Неизвестный лист: ${sheetName}`);
+    if (!headers.includes('UpdatedAt')) throw new SheetsApiError('UNSUPPORTED_CONCURRENCY', `${sheetName} не содержит UpdatedAt.`);
+    if (!keyColumn || !headers.includes(keyColumn) || keyValue == null) throw new SheetsApiError('INVALID_KEY', 'Нужны корректные keyColumn и keyValue.');
+    if (typeof expectedUpdatedAt !== 'string' || !expectedUpdatedAt) throw new SheetsApiError('EXPECTED_VERSION_REQUIRED', 'Требуется expectedUpdatedAt из открытой записи.');
+    if (!changes || typeof changes !== 'object' || Array.isArray(changes)) throw new SheetsApiError('INVALID_CHANGES', 'changes должен быть объектом.');
+    const unknown = Object.keys(changes).filter((key) => !headers.includes(key));
+    if (unknown.length) throw new SheetsApiError('UNKNOWN_COLUMNS', `Неизвестные колонки: ${unknown.join(', ')}.`);
+    const immutableKeyColumn = headers[0];
+    if (Object.hasOwn(changes, immutableKeyColumn)) {
+      throw new SheetsApiError('IMMUTABLE_KEY', `Ключевая колонка ${immutableKeyColumn} не может быть изменена через updateRowOptimistic.`);
+    }
+    if (keyColumn !== immutableKeyColumn && Object.hasOwn(changes, keyColumn)) {
+      throw new SheetsApiError('IMMUTABLE_KEY', `Колонка поиска ${keyColumn} не может быть изменена через updateRowOptimistic.`);
+    }
+    if (openedRecord && String(openedRecord[keyColumn]) !== String(keyValue)) throw new SheetsApiError('OPENED_RECORD_MISMATCH', 'Открытая запись не соответствует ключу обновления.');
+    if (openedRecord && String(openedRecord.UpdatedAt ?? '') !== expectedUpdatedAt) throw new SheetsApiError('OPENED_VERSION_MISMATCH', 'expectedUpdatedAt не совпадает с версией переданной открытой записи.');
+
+    const execute = async () => {
+      const initial = await readSheet(sheetName);
+      const initialMatches = initial.rows.filter(({ values }) => String(values[keyColumn]) === String(keyValue));
+      if (initialMatches.length !== 1) throw new SheetsApiError(initialMatches.length ? 'DUPLICATE_KEY' : 'ROW_NOT_FOUND', `Ключ ${keyColumn} должен встречаться ровно один раз.`);
+      const initialMatch = initialMatches[0];
+      if (String(initialMatch.values.UpdatedAt ?? '') !== expectedUpdatedAt) throw new SheetsApiError('VERSION_CONFLICT', 'Запись изменилась после открытия. Сохранение остановлено.', { details: { expectedUpdatedAt, currentUpdatedAt: initialMatch.values.UpdatedAt ?? '', opened: openedRecord ? { UpdatedAt: openedRecord.UpdatedAt } : null, current: { UpdatedAt: initialMatch.values.UpdatedAt ?? '' } } });
+
+      // Re-read immediately before PUT. A changed row index means a row was inserted/deleted/sorted.
+      const preflight = await readSheet(sheetName);
+      const preflightMatches = preflight.rows.filter(({ values }) => String(values[keyColumn]) === String(keyValue));
+      if (preflightMatches.length !== 1) throw new SheetsApiError('ROW_IDENTITY_CONFLICT', 'Перед записью ключ строки отсутствует или не уникален. Запись остановлена.');
+      const current = preflightMatches[0];
+      if (String(current.values.UpdatedAt ?? '') !== expectedUpdatedAt) throw new SheetsApiError('VERSION_CONFLICT', 'Запись изменилась перед сохранением. Сохранение остановлено.', { details: { expectedUpdatedAt, currentUpdatedAt: current.values.UpdatedAt ?? '', opened: openedRecord ? { UpdatedAt: openedRecord.UpdatedAt } : null, current: { UpdatedAt: current.values.UpdatedAt ?? '' } } });
+      if (current.rowNumber !== initialMatch.rowNumber) throw new SheetsApiError('ROW_MOVED_CONFLICT', 'Строки листа сместились после чтения. Запись по прежнему номеру строки запрещена; повторно откройте запись.');
+
+      // Preserve raw cell representations (notably blank Rules.Priority) across an unrelated update.
+      const nextRaw = { ...current.rawValues, ...changes, UpdatedAt: changes.UpdatedAt ?? now() };
+      const rowValues = toRowValues(sheetName, nextRaw);
+      const url = `${root}/values/${encodeRange(`${sheetName}!A${current.rowNumber}:${columnName(headers.length - 1)}${current.rowNumber}`)}?valueInputOption=RAW`;
+      try {
+        await request(url, { method: 'PUT', readOnly: false, body: { majorDimension: 'ROWS', values: [rowValues] } });
+      } catch (error) {
+        if (!isUnknownWrite(error)) throw error;
+        let reconciled;
+        try {
+          reconciled = await readSheet(sheetName);
+        } catch (verificationError) {
+          throw new SheetsApiError('UPDATE_VERIFICATION_UNKNOWN', 'Изменение отправлено; результат записи неизвестен, контрольное чтение после сбоя записи также не удалось. Не повторяйте изменение до ручной сверки по ключу.', {
+            details: { writeOutcome: 'UNKNOWN', verificationErrorCode: verificationError?.code ?? 'READ_FAILED' },
+          });
+        }
+        const found = reconciled.rows.filter(({ values }) => String(values[keyColumn]) === String(keyValue));
+        if (found.length === 1 && rowsEqual(sheetName, found[0].rawValues, rowValues)) return { ok: true, updated: found[0].values, recoveredAfterUnknownResult: true };
+        throw new SheetsApiError('WRITE_RESULT_CONFLICT', 'После неизвестного результата запись не подтверждена точным чтением по UUID. Требуется ручная сверка.', { details: { matchingRows: found.length, writeOutcome: 'UNKNOWN' } });
+      }
+      let verified;
+      try {
+        verified = await readSheet(sheetName);
+      } catch (verificationError) {
+        throw new SheetsApiError('UPDATE_VERIFICATION_UNKNOWN', 'Изменение отправлено; результат записи неизвестен, контрольное чтение после успешного ответа PUT не удалось. Не повторяйте изменение до ручной сверки по ключу.', {
+          details: { writeOutcome: 'UNKNOWN', verificationErrorCode: verificationError?.code ?? 'READ_FAILED' },
+        });
+      }
+      const saved = verified.rows.filter(({ values }) => String(values[keyColumn]) === String(keyValue));
+      if (saved.length !== 1 || !rowsEqual(sheetName, saved[0]?.rawValues ?? {}, rowValues)) {
+        throw new SheetsApiError('POST_WRITE_CONFLICT', 'Контрольное чтение выявило конфликт ключа или значений. Автоматическая перезапись запрещена.', { details: { matchingRows: saved.length } });
+      }
+      return { ok: true, updated: { ...saved[0].values }, recoveredAfterUnknownResult: false };
+    };
+    const result = writeQueue.then(execute, execute); writeQueue = result.then(() => undefined, () => undefined); return result;
+  }
+
+  // ImportLog has no UpdatedAt column. This narrowly-scoped method performs
+  // the single Processing -> final-status transition without changing the
+  // generic optimistic-update contract used by other sheets.
+  async function updateImportLogStatus(importId, changes) {
+    if (typeof importId !== 'string' || !importId.trim()) {
+      throw new SheetsApiError('INVALID_KEY', 'Требуется ImportID для обновления ImportLog.');
+    }
+    if (!changes || typeof changes !== 'object' || Array.isArray(changes)) {
+      throw new SheetsApiError('INVALID_CHANGES', 'Изменения ImportLog должны быть объектом.');
+    }
+    const allowed = new Set(['ImportStatus', 'ImportedCount', 'DuplicateCount', 'ErrorCount', 'WarningCount', 'Warnings']);
+    const unknown = Object.keys(changes).filter((key) => !allowed.has(key));
+    if (unknown.length) throw new SheetsApiError('INVALID_IMPORT_LOG_FIELDS', 'Разрешено обновлять только статус и итоговые поля ImportLog.');
+    // W21: Superseded marks an empty W4 loser row of the same file; it is set by the winner only.
+    if (!['Completed', 'CompletedWithWarnings', 'Superseded'].includes(changes.ImportStatus)) {
+      throw new SheetsApiError('INVALID_IMPORT_STATUS', 'Итоговый ImportStatus должен быть Completed, CompletedWithWarnings или Superseded.');
+    }
+    for (const field of ['ImportedCount', 'DuplicateCount', 'ErrorCount', 'WarningCount']) {
+      if (Object.hasOwn(changes, field) && (!Number.isSafeInteger(changes[field]) || changes[field] < 0)) {
+        throw new SheetsApiError('INVALID_IMPORT_LOG_VALUE', `${field} должен быть неотрицательным целым числом.`);
+      }
+    }
+    if (Object.hasOwn(changes, 'Warnings') && typeof changes.Warnings !== 'string') {
+      throw new SheetsApiError('INVALID_IMPORT_LOG_VALUE', 'Warnings должен быть строкой.');
+    }
+    const execute = async () => {
+      const before = await readSheet('ImportLog');
+      const matches = before.rows.filter(({ values }) => String(values.ImportID ?? '') === importId);
+      if (matches.length !== 1) {
+        throw new SheetsApiError(matches.length ? 'DUPLICATE_KEY' : 'ROW_NOT_FOUND', 'ImportID должен встречаться в ImportLog ровно один раз.');
+      }
+      const initialMatch = matches[0];
+      if (initialMatch.values.ImportStatus !== 'Processing') {
+        throw new SheetsApiError('IMPORT_STATUS_CONFLICT', 'ImportLog можно завершить только из состояния Processing.');
+      }
+
+      // Re-read immediately before PUT and resolve the row again by ImportID.
+      // A moved row must never be updated using the stale A1 row number.
+      const preflight = await readSheet('ImportLog');
+      const preflightMatches = preflight.rows.filter(({ values }) => String(values.ImportID ?? '') === importId);
+      if (preflightMatches.length !== 1) {
+        throw new SheetsApiError('IMPORT_LOG_ROW_IDENTITY_CONFLICT', 'Перед записью ImportID отсутствует или не уникален. Обновление остановлено.');
+      }
+      const current = preflightMatches[0];
+      if (current.rowNumber !== initialMatch.rowNumber) {
+        throw new SheetsApiError('IMPORT_LOG_ROW_MOVED_CONFLICT', 'Строка ImportLog сместилась после чтения. Запись по прежнему номеру строки запрещена.');
+      }
+      if (current.values.ImportStatus !== 'Processing') {
+        throw new SheetsApiError('IMPORT_STATUS_CONFLICT', 'ImportLog изменился перед завершением; ожидается Processing.');
+      }
+      const nextRaw = { ...current.rawValues };
+      for (const [key, value] of Object.entries(changes)) nextRaw[key] = value;
+      const rowValues = toRowValues('ImportLog', nextRaw);
+      const url = `${root}/values/${encodeRange(`ImportLog!A${current.rowNumber}:${columnName(SHEET_SCHEMAS.ImportLog.length - 1)}${current.rowNumber}`)}?valueInputOption=RAW`;
+      let unknownWriteResult = false;
+      try {
+        await request(url, { method: 'PUT', readOnly: false, body: { majorDimension: 'ROWS', values: [rowValues] } });
+      } catch (error) {
+        if (error?.code !== 'UNKNOWN_WRITE_RESULT') throw error;
+        unknownWriteResult = true;
+      }
+      let after;
+      try {
+        after = await readSheet('ImportLog');
+      } catch {
+        throw new SheetsApiError('IMPORT_LOG_VERIFICATION_UNKNOWN', 'Не удалось проверить результат обновления ImportLog. Не повторяйте запись до ручной сверки.');
+      }
+      const verified = after.rows.filter(({ values }) => String(values.ImportID ?? '') === importId);
+      if (verified.length !== 1 || !rowsEqual('ImportLog', verified[0]?.rawValues ?? {}, rowValues)) {
+        throw new SheetsApiError('IMPORT_LOG_POST_WRITE_CONFLICT', 'Контрольное чтение ImportLog выявило расхождение. Автоматический повтор запрещён.');
+      }
+      return { ok: true, updated: { ...verified[0].values }, recoveredAfterUnknownResult: unknownWriteResult };
+    };
+    const result = writeQueue.then(execute, execute);
+    writeQueue = result.then(() => undefined, () => undefined);
+    return result;
+  }
+
+  // W17: ImportDuplicates has no UpdatedAt. This narrowly-scoped method records the user's decision on one
+  // pair: only Pending -> Duplicate/NotDuplicate; the same decision again is a no-op (a retry after a lost
+  // response). The row is found by DuplicateCheckID twice, written by row number and verified by key read.
+  async function updateDuplicateDecision(duplicateCheckId, { decision, reviewedAt } = {}) {
+    if (typeof duplicateCheckId !== 'string' || !duplicateCheckId.trim()) {
+      throw new SheetsApiError('INVALID_KEY', 'Требуется DuplicateCheckID для обновления ImportDuplicates.');
+    }
+    if (!['Duplicate', 'NotDuplicate'].includes(decision)) {
+      throw new SheetsApiError('INVALID_DECISION', 'Решение должно быть Duplicate или NotDuplicate.');
+    }
+    if (typeof reviewedAt !== 'string' || !reviewedAt) {
+      throw new SheetsApiError('INVALID_DECISION', 'Требуется ReviewedAt.');
+    }
+    const find = (sheet) => sheet.rows.filter(({ values }) => String(values.DuplicateCheckID ?? '') === duplicateCheckId);
+    const execute = async () => {
+      const matches = find(await readSheet('ImportDuplicates'));
+      if (matches.length !== 1) {
+        throw new SheetsApiError(matches.length ? 'DUPLICATE_KEY' : 'ROW_NOT_FOUND', 'DuplicateCheckID должен встречаться в ImportDuplicates ровно один раз.');
+      }
+      const initialMatch = matches[0];
+      if (initialMatch.values.Decision === decision) return { ok: true, updated: { ...initialMatch.values }, alreadyDecided: true };
+      if (initialMatch.values.Decision !== 'Pending') {
+        throw new SheetsApiError('DECISION_CONFLICT', 'По этой паре уже принято другое решение.');
+      }
+      const preflightMatches = find(await readSheet('ImportDuplicates'));
+      if (preflightMatches.length !== 1) {
+        throw new SheetsApiError('ROW_IDENTITY_CONFLICT', 'Перед записью DuplicateCheckID отсутствует или не уникален. Обновление остановлено.');
+      }
+      const current = preflightMatches[0];
+      if (current.rowNumber !== initialMatch.rowNumber) {
+        throw new SheetsApiError('ROW_MOVED_CONFLICT', 'Строка ImportDuplicates сместилась после чтения. Запись по прежнему номеру строки запрещена.');
+      }
+      if (current.values.Decision !== 'Pending') throw new SheetsApiError('DECISION_CONFLICT', 'Решение по паре изменилось перед записью.');
+      const rowValues = toRowValues('ImportDuplicates', { ...current.rawValues, Decision: decision, ReviewedAt: reviewedAt });
+      const url = `${root}/values/${encodeRange(`ImportDuplicates!A${current.rowNumber}:${columnName(SHEET_SCHEMAS.ImportDuplicates.length - 1)}${current.rowNumber}`)}?valueInputOption=RAW`;
+      let unknownWriteResult = false;
+      try {
+        await request(url, { method: 'PUT', readOnly: false, body: { majorDimension: 'ROWS', values: [rowValues] } });
+      } catch (error) {
+        if (!isUnknownWrite(error)) throw error;
+        unknownWriteResult = true;
+      }
+      let after;
+      try {
+        after = await readSheet('ImportDuplicates');
+      } catch {
+        throw new SheetsApiError('UPDATE_VERIFICATION_UNKNOWN', 'Не удалось проверить запись решения. Обновите список перед повтором.');
+      }
+      const verified = find(after);
+      if (verified.length !== 1 || !rowsEqual('ImportDuplicates', verified[0]?.rawValues ?? {}, rowValues)) {
+        throw new SheetsApiError('POST_WRITE_CONFLICT', 'Контрольное чтение ImportDuplicates выявило расхождение. Автоматический повтор запрещён.');
+      }
+      return { ok: true, updated: { ...verified[0].values }, alreadyDecided: false, recoveredAfterUnknownResult: unknownWriteResult };
+    };
+    const result = writeQueue.then(execute, execute);
+    writeQueue = result.then(() => undefined, () => undefined);
+    return result;
+  }
+
+  async function spreadsheetMetadata() {
+    return request(`${root}?fields=spreadsheetId,properties.title,sheets.properties(sheetId,title,index)`, { method: 'GET', readOnly: true });
+  }
+  async function inspectSpreadsheet() {
+    const metadata = await spreadsheetMetadata();
+    const sheets = (metadata.sheets ?? []).map((sheet) => ({ sheetId: sheet.properties?.sheetId, title: sheet.properties?.title, index: sheet.properties?.index }));
+    const names = sheets.map((sheet) => sheet.title);
+    const extraSheets = names.filter((name) => !SHEET_ORDER.includes(name) && !DEFAULT_SHEET_NAMES.has(name));
+    const headers = {}; const populated = {};
+    const valueRanges = names.length
+      ? (await readValuesBatch(names.map((name) => `'${name}'!A:Z`))).valueRanges ?? []
+      : [];
+    names.forEach((name, index) => {
+      const grid = valueRanges[index]?.values ?? [];
+      headers[name] = grid[0] ?? [];
+      populated[name] = !isBlankGrid(grid);
+    });
+    const defaultNames = names.filter((name) => DEFAULT_SHEET_NAMES.has(name));
+    const defaultIsSoleEmpty = names.length === 1 && defaultNames.length === 1 && !populated[defaultNames[0]];
+    const headerIssues = {};
+    for (const name of names.filter((n) => SHEET_SCHEMAS[n])) {
+      if (!validateSheetHeaders(name, headers[name]).ok && populated[name]) headerIssues[name] = 'SCHEMA_MISMATCH';
+    }
+    const unknownDefaults = defaultNames.filter((name) => !(defaultIsSoleEmpty) && populated[name]);
+    const missingSheets = SHEET_ORDER.filter((name) => !names.includes(name));
+    const orderedNames = [...sheets].sort((a,b) => a.index - b.index).map((item) => item.title);
+    const orderMismatch = SHEET_ORDER.some((name, index) => orderedNames[index] !== name) && SHEET_ORDER.every((name) => names.includes(name));
+    const ready = SHEET_ORDER.every((name) => names.includes(name) && validateSheetHeaders(name, headers[name]).ok) && extraSheets.length === 0 && defaultNames.length === 0 && !orderMismatch;
+    let status = ready ? 'READY' : defaultIsSoleEmpty ? 'EMPTY' : (extraSheets.length || unknownDefaults.length || Object.keys(headerIssues).length || orderMismatch) ? 'SCHEMA_MISMATCH' : 'PARTIAL';
+    return { spreadsheetId: metadata.spreadsheetId ?? spreadsheetId, title: metadata.properties?.title ?? null, sheets, status, missingSheets, extraSheets, headerIssues, schemaVersion: SCHEMA_VERSION, defaultSheet: defaultIsSoleEmpty ? defaultNames[0] : null, populated, orderMismatch };
+  }
+
+  async function initializeSheets({ confirmed = false, applicationVersion = '' } = {}) {
+    sheetIdCache = null;
+    if (confirmed !== true) return { status: 'CONFIRMATION_REQUIRED', changed: false, plan: SHEET_ORDER.map((title, index) => ({ title, index, headers: [...SHEET_SCHEMAS[title]] })) };
+    let metadata = await spreadsheetMetadata();
+    let sheetMeta = metadata.sheets ?? [];
+    let names = sheetMeta.map((item) => item.properties?.title);
+    const extras = names.filter((name) => !SHEET_ORDER.includes(name) && !DEFAULT_SHEET_NAMES.has(name));
+    if (extras.length) throw new SheetsApiError('SCHEMA_MISMATCH', 'Обнаружены неизвестные листы. Инициализация остановлена без изменения данных.', { details: { extraSheets: extras } });
+
+    const defaultNames = names.filter((name) => DEFAULT_SHEET_NAMES.has(name));
+    if (defaultNames.length) {
+      if (names.length !== 1) throw new SheetsApiError('SCHEMA_MISMATCH', 'Стандартный лист Sheet1/Лист1 допустим только как единственный лист новой таблицы.');
+      const defaultName = defaultNames[0];
+      const grid = (await readValues(`'${defaultName}'!A:Z`)).values ?? [];
+      if (!isBlankGrid(grid)) throw new SheetsApiError('SCHEMA_MISMATCH', 'Sheet1/Лист1 содержит заголовки или пользовательские данные. Данные сохранены; автоматическое переименование запрещено.');
+      const sheetId = sheetMeta[0].properties?.sheetId;
+      await request(`${root}:batchUpdate`, { method: 'POST', readOnly: false, body: { requests: [{ updateSheetProperties: { properties: { sheetId, title: 'Transactions', index: 0 }, fields: 'title,index' } }] } });
+      names = ['Transactions'];
+    }
+
+    // Resume partially completed initializations: add only missing contract sheets.
+    metadata = await spreadsheetMetadata(); sheetMeta = metadata.sheets ?? []; names = sheetMeta.map((item) => item.properties?.title);
+    const missing = SHEET_ORDER.filter((name) => !names.includes(name));
+    if (missing.length) {
+      await request(`${root}:batchUpdate`, { method: 'POST', readOnly: false, body: { requests: missing.map((title) => ({ addSheet: { properties: { title, index: SHEET_ORDER.indexOf(title) } } })) } });
+    }
+
+    // Write headers only to genuinely empty sheets; never overwrite populated or incompatible data.
+    const headerWrites = [];
+    for (const name of SHEET_ORDER) {
+      const grid = (await readValues(`'${name}'!A:Z`)).values ?? [];
+      if (validateSheetHeaders(name, grid[0] ?? []).ok) continue;
+      if (!isBlankGrid(grid)) throw new SheetsApiError('SCHEMA_MISMATCH', `Лист ${name} содержит данные с несовместимыми заголовками. Данные сохранены.`, { details: { sheetName: name } });
+      headerWrites.push({ range: `'${name}'!A1:${columnName(SHEET_SCHEMAS[name].length - 1)}1`, majorDimension: 'ROWS', values: [[...SHEET_SCHEMAS[name]]] });
+    }
+    if (headerWrites.length) await request(`${root}/values:batchUpdate`, { method: 'POST', readOnly: false, body: { valueInputOption: 'RAW', data: headerWrites } });
+
+    // Apply explicit storage formats to every contract column. Text preserves IDs and ISO
+    // date/time strings; integer numeric fields stay numeric and display without decimals.
+    metadata = await spreadsheetMetadata(); sheetMeta = metadata.sheets ?? [];
+    const sheetIds = new Map(sheetMeta.map((item) => [item.properties?.title, item.properties?.sheetId]));
+    const formatRequests = [];
+    for (const sheetName of SHEET_ORDER) {
+      const sheetId = sheetIds.get(sheetName);
+      if (!Number.isInteger(sheetId)) continue;
+      SHEET_SCHEMAS[sheetName].forEach((column, columnIndex) => {
+        if (BOOLEAN_COLUMNS.has(column)) return; // native boolean, General format
+        const integer = INTEGER_COLUMNS.has(column);
+        const decimal = DECIMAL_COLUMNS.has(column);
+        const numberFormat = integer
+          ? { type: 'NUMBER', pattern: '0' }
+          : decimal
+            ? { type: 'NUMBER', pattern: '0.00' }
+            : { type: 'TEXT' };
+        formatRequests.push({
+          repeatCell: {
+            range: { sheetId, startColumnIndex: columnIndex, endColumnIndex: columnIndex + 1 },
+            cell: { userEnteredFormat: { numberFormat } },
+            fields: 'userEnteredFormat.numberFormat',
+          },
+        });
+      });
+    }
+    if (formatRequests.length) {
+      await request(`${root}:batchUpdate`, { method: 'POST', readOnly: false, body: { requests: formatRequests } });
+    }
+
+    const verified = await inspectSpreadsheet();
+    if (verified.status !== 'READY') throw new SheetsApiError('SCHEMA_VERIFICATION_FAILED', 'После инициализации не подтверждены все 10 листов и заголовков. SchemaVersion не записан.', { details: { status: verified.status, missingSheets: verified.missingSheets, headerIssues: verified.headerIssues } });
+
+    const settings = await readSheet('Settings');
+    if (!settings.rows.some(({ values }) => values.SchemaVersion === SCHEMA_VERSION)) {
+      await appendRowsBatch('Settings', [{ SchemaVersion: SCHEMA_VERSION, ApplicationVersion: applicationVersion }]);
+    }
+    return { status: 'READY', changed: true, inspection: verified };
+  }
+
+  return Object.freeze({ readSheet, appendRowsBatch, updateRowOptimistic, updateImportLogStatus, updateDuplicateDecision, inspectSpreadsheet, initializeSheets, schemas: SHEET_SCHEMAS, sheetOrder: SHEET_ORDER });
+}

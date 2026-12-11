@@ -1,0 +1,63 @@
+CategoryID,Name,ParentCategoryID,Type,IsActive
+housing,Жильё,,Expense,TRUE
+housing_01,Аренда,housing,Expense,TRUE
+housing_02,Коммунальные услуги,housing,Expense,TRUE
+housing_03,Ремонт,housing,Expense,TRUE
+housing_04,Мебель и обустройство,housing,Expense,TRUE
+groceries,Продукты,,Expense,TRUE
+groceries_01,Супермаркеты,groceries,Expense,TRUE
+groceries_02,Рынок,groceries,Expense,TRUE
+groceries_03,Мини-маркеты,groceries,Expense,TRUE
+dining_out,Питание вне дома,,Expense,TRUE
+dining_out_01,Кафе и рестораны,dining_out,Expense,TRUE
+dining_out_02,Доставка еды,dining_out,Expense,TRUE
+dining_out_03,Кофе и перекусы,dining_out,Expense,TRUE
+transport,Транспорт,,Expense,TRUE
+transport_01,Такси,transport,Expense,TRUE
+transport_02,Общественный транспорт,transport,Expense,TRUE
+transport_03,Топливо,transport,Expense,TRUE
+transport_04,Парковка,transport,Expense,TRUE
+transport_05,Обслуживание автомобиля,transport,Expense,TRUE
+home_living,Дом и быт,,Expense,TRUE
+home_living_01,Хозяйственные товары,home_living,Expense,TRUE
+home_living_02,Бытовая техника,home_living,Expense,TRUE
+home_living_03,Услуги для дома,home_living,Expense,TRUE
+health,Здоровье,,Expense,TRUE
+health_01,Аптека,health,Expense,TRUE
+health_02,Врачи и анализы,health,Expense,TRUE
+health_03,Стоматология,health,Expense,TRUE
+personal,Личное,,Expense,TRUE
+personal_01,Одежда и обувь,personal,Expense,TRUE
+personal_02,Уход,personal,Expense,TRUE
+personal_03,Электроника,personal,Expense,TRUE
+personal_04,Личные покупки,personal,Expense,TRUE
+connectivity_subscriptions,Связь и подписки,,Expense,TRUE
+connectivity_subscriptions_01,Мобильная связь,connectivity_subscriptions,Expense,TRUE
+connectivity_subscriptions_02,Интернет,connectivity_subscriptions,Expense,TRUE
+connectivity_subscriptions_03,Цифровые подписки,connectivity_subscriptions,Expense,TRUE
+family,Семья / Family,,Expense,TRUE
+family_01,Поддержка семьи,family,Expense,TRUE
+family_02,Совместные расходы,family,Expense,TRUE
+family_03,Подарки,family,Expense,TRUE
+education_development,Развитие и образование,,Expense,TRUE
+education_development_01,Курсы,education_development,Expense,TRUE
+education_development_02,Книги и материалы,education_development,Expense,TRUE
+education_development_03,Обучение,education_development,Expense,TRUE
+leisure_entertainment,Отдых и развлечения,,Expense,TRUE
+leisure_entertainment_01,Кино и мероприятия,leisure_entertainment,Expense,TRUE
+leisure_entertainment_02,Хобби,leisure_entertainment,Expense,TRUE
+leisure_entertainment_03,Спорт и досуг,leisure_entertainment,Expense,TRUE
+travel,Путешествия,,Expense,TRUE
+travel_01,Билеты,travel,Expense,TRUE
+travel_02,Проживание,travel,Expense,TRUE
+travel_03,Местный транспорт,travel,Expense,TRUE
+travel_04,Прочие расходы поездки,travel,Expense,TRUE
+financial_expenses,Финансовые расходы,,Expense,TRUE
+financial_expenses_01,Банковские комиссии,financial_expenses,Expense,TRUE
+financial_expenses_02,Проценты и обслуживание,financial_expenses,Expense,TRUE
+other,Прочее,,Expense,TRUE
+other_01,Покупки без определённой категории,other,Expense,TRUE
+salary,Зарплата,,Income,TRUE
+bonuses,Премия и бонусы,,Income,TRUE
+side_income,Подработка,,Income,TRUE
+other_income,Прочие поступления,,Income,TRUE

@@ -1,0 +1,79 @@
+/* PFA — Operations section (минимальный список подтверждённых операций).
+   Использует переменные и классы (.card, .st, .btns, .section-head, .eyebrow, .pill, .tw, .table-wrap,
+   .scroll-hint) из css/app.css. Подключать после него. Прокрутку таблицы даёт .table-wrap из app.css. */
+
+.operations-section {
+  min-width: 0;
+}
+
+.operations-head {
+  margin-bottom: 12px;
+}
+
+.operations-titles {
+  min-width: 0;
+}
+
+.operations-title {
+  margin: 0;
+  font-size: 19px;
+}
+
+.operations-subtitle {
+  margin: 4px 0 0;
+}
+
+.operations-count {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.operations-count[hidden] {
+  display: none;
+}
+
+.operations-body {
+  min-width: 0;
+}
+
+.operations-footnote {
+  margin: 12px 0 0;
+}
+
+.operations-table td {
+  vertical-align: top;
+}
+
+.operation-desc {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.operation-amount {
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.operation-amount.is-credit {
+  color: var(--good);
+}
+
+.operations-table .is-missing {
+  color: var(--muted);
+  font-weight: 400;
+}
+
+/* W18: возможные дубликаты над списком операций */
+.duplicates-list{display:grid;gap:10px;margin-top:12px}
+.duplicate-item{display:grid;gap:6px}
+.duplicate-tx{display:flex;flex-wrap:wrap;gap:4px 12px;align-items:baseline}
+.duplicate-label{font-weight:600;min-width:72px}
+.duplicate-amount{font-variant-numeric:tabular-nums;white-space:nowrap}
+.duplicate-desc{overflow-wrap:anywhere}
+.duplicate-desc.is-missing{color:var(--muted)}
+.duplicate-item .btns{margin-top:4px}
+.duplicates-hint{margin-top:10px}
+@media(max-width:600px){.duplicate-item .btns button{width:100%}}

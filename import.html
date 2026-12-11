@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="pdfjs-worker" content="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js">
+<title>Импорт Kaspi Gold</title>
+<style>
+  :root {
+    --bg: #f5f6f8; --card: #ffffff; --border: #e3e6eb; --text: #14181f; --muted: #5b6472;
+    --accent: #0f766e; --accent-bg: #e3f2ef; --ok: #146c3a; --ok-bg: #e6f4ea;
+    --warn-bg: #fff4dd; --warn: #7a4a00; --bad: #b42318; --bad-bg: #fdecea;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0f1216; --card: #171b21; --border: #2a303a; --text: #e8ebf0; --muted: #98a1ae;
+      --accent: #2dd4bf; --accent-bg: #123532; --ok: #6fd392; --ok-bg: #12301e;
+      --warn-bg: #3a2c10; --warn: #f5c76a; --bad: #ff8a80; --bad-bg: #3b1816;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 960px; margin: 0 auto; padding: 16px; }
+  h1 { font-size: 24px; margin: 8px 0 4px; }
+  .muted { color: var(--muted); margin: 0 0 16px; }
+  .file { display: flex; align-items: center; justify-content: center; min-height: 56px; border: 2px dashed var(--border);
+          border-radius: 12px; background: var(--card); cursor: pointer; color: var(--accent); font-weight: 600; padding: 8px 16px; }
+  .file:focus-within { outline: 2px solid var(--accent); }
+  .file input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+  .status { margin: 12px 0; padding: 10px 14px; border-radius: 10px; background: var(--card); border: 1px solid var(--border); }
+  .status.ok { background: var(--ok-bg); color: var(--ok); border-color: transparent; }
+  .status.bad { background: var(--bad-bg); color: var(--bad); border-color: transparent; }
+  .status ul { margin: 6px 0 0; padding-left: 20px; }
+  .metrics { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin: 12px 0; }
+  @media (max-width: 560px) { .metrics { grid-template-columns: repeat(2, 1fr); } }
+  .metric { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 12px; display: flex; flex-direction: column; gap: 2px; }
+  .metric-label { color: var(--muted); font-size: 13px; }
+  .metric-value { font-size: 20px; font-weight: 650; font-variant-numeric: tabular-nums; }
+  .meta { color: var(--muted); font-size: 13px; margin: 4px 0 8px; }
+  .table-wrap { overflow: auto; max-height: 60vh; background: var(--card); border: 1px solid var(--border); border-radius: 12px; }
+  table { border-collapse: collapse; width: 100%; font-size: 13px; }
+  th, td { padding: 6px 10px; border-bottom: 1px solid var(--border); text-align: left; white-space: nowrap; }
+  th { position: sticky; top: 0; background: var(--card); color: var(--muted); font-weight: 600; }
+  td.desc { white-space: normal; min-width: 180px; }
+  td.amount { text-align: right; font-variant-numeric: tabular-nums; }
+  td.neg { color: var(--text); } td.pos { color: var(--ok); }
+  .chip { font-size: 12px; color: var(--muted); } .chip.review { background: var(--warn-bg); color: var(--warn); border-radius: 6px; padding: 2px 6px; }
+  .actions { display: flex; gap: 10px; margin: 12px 0; flex-wrap: wrap; }
+  button { min-height: 44px; padding: 0 18px; border-radius: 10px; border: 1px solid var(--border); background: var(--card); color: var(--text); font: inherit; cursor: pointer; }
+  button[disabled] { opacity: .55; cursor: not-allowed; }
+  .subtitle { font-size: 16px; margin: 16px 0 8px; }
+  .note { color: var(--muted); font-size: 13px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Импорт выписки Kaspi Gold</h1>
+  <p class="muted">PDF читается в браузере и никуда не отправляется. Это проверочный экран: данные нигде не сохраняются, запись в Google Sheets ещё не подключена.</p>
+
+  <label class="file"><input id="file" type="file" accept="application/pdf,.pdf"><span>Выбрать PDF-выписку</span></label>
+  <div id="status" class="status" role="status" aria-live="polite" hidden></div>
+
+  <section id="result" hidden>
+    <div id="verdict" class="status"></div>
+    <div id="summary" class="metrics"></div>
+    <div id="meta" class="meta"></div>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Дата</th><th>Сумма</th><th>Тип</th><th>Описание</th><th>Статус</th><th>Дубликат</th></tr></thead>
+        <tbody id="rows"></tbody>
+      </table>
+    </div>
+    <section id="duplicates-section" aria-labelledby="duplicates-title">
+      <h2 id="duplicates-title" class="subtitle"></h2>
+      <p id="duplicates-empty" class="note" hidden>Совпадений с подтверждёнными операциями и повторов внутри файла нет.</p>
+      <div id="duplicates" class="table-wrap" hidden>
+        <table>
+          <thead><tr><th>Дата</th><th>Сумма</th><th>Описание</th><th>Метод</th><th>Оценка</th><th>Где совпало</th><th>Решение</th></tr></thead>
+          <tbody id="duplicate-rows"></tbody>
+        </table>
+      </div>
+    </section>
+    <div class="actions">
+      <button id="confirm" disabled title="Запись в Google Sheets ещё не подключена">Import confirmed</button>
+      <button id="draft" disabled title="Черновики в IndexedDB ещё не подключены">Save draft</button>
+      <button id="cancel">Cancel</button>
+    </div>
+    <p class="note">Кнопки Import confirmed и Save draft станут активны после подключения Google Sheets и IndexedDB. Дубликаты ищутся внутри файла; сравнение с реестром подключится вместе с Google Sheets.</p>
+  </section>
+</main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script type="module" src="./ui/import-page.js"></script>
+</body>
+</html>

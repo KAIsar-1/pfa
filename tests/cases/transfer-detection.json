@@ -1,0 +1,1179 @@
+{
+  "schemaVersion": "1.0",
+  "suite": "stage-3a-transfer-detection",
+  "source": "Спецификации этапов 2–5, разделы 1 и 8.1; ТЗ ред. 1.3",
+  "author": "chatgpt work",
+  "amountUnit": "integer minor currency units",
+  "dateWindow": "±3 calendar days inclusive",
+  "notes": [
+    "Все данные синтетические.",
+    "Поиск кандидатов не создаёт TransferID; подтверждение всегда выполняется отдельно.",
+    "Маркер <UUID> в ожидаемом результате означает один и тот же сгенерированный UUID во всех связанных сущностях.",
+    "Случаи FTC-06—FTC-13 и CTP-04—CTP-08 добавлены сверх примеров спецификации."
+  ],
+  "findTransferCandidates": [
+    {
+      "id": "FTC-01",
+      "title": "Одна точная пара — пример §8",
+      "tags": [
+        "spec-example",
+        "exact"
+      ],
+      "input": {
+        "targetTransactionId": "TX-A",
+        "transactions": [
+          {
+            "TransactionID": "TX-A",
+            "Date": "2026-11-10",
+            "Amount": 17000000,
+            "Currency": "KZT",
+            "Direction": "Debit",
+            "AccountID": "ACC-A",
+            "Type": "Transfer",
+            "Status": "Confirmed",
+            "TransferID": null,
+            "Description": "Перевод между счетами"
+          },
+          {
+            "TransactionID": "TX-B",
+            "Date": "2026-11-11",
+            "Amount": 17000000,
+            "Currency": "KZT",
+            "Direction": "Credit",
+            "AccountID": "ACC-B",
+            "Type": "Transfer",
+            "Status": "Confirmed",
+            "TransferID": null,
+            "Description": "Перевод между счетами"
+          }
+        ],
+        "transfers": [],
+        "windowDays": 3
+      },
+      "expected": {
+        "status": "CANDIDATES_FOUND",
+        "targetTransactionId": "TX-A",
+        "candidates": [
+          {
+            "transactionId": "TX-B",
+            "dateDiffDays": 1,
+            "descriptionMatch": "EXACT",
+            "rank": 1,
+            "reasons": [
+              "SAME_AMOUNT",
+              "SAME_CURRENCY",
+              "OPPOSITE_DIRECTION",
+              "DIFFERENT_ACCOUNT",
+              "DATE_WITHIN_WINDOW",
+              "DESCRIPTION_EXACT"
+            ]
+          }
+        ],
+        "requiresUserConfirmation": true,
+        "transferIdCreated": false
+      }
+    },
+    {
+      "id": "FTC-02",
+      "title": "Разные суммы — пример §8",
+      "tags": [
+        "spec-example",
+        "amount-mismatch"
+      ],
+      "input": {
+        "targetTransactionId": "TX-A",
+        "transactions": [
+          {
+            "TransactionID": "TX-A",
+            "Date": "2026-11-10",
+            "Amount": 17000000,
+            "Currency": "KZT",
+            "Direction": "Debit",
+            "AccountID": "ACC-A",
+            "Type": "Transfer",
+            "Status": "Confirmed",
+            "TransferID": null,
+            "Description": "Перевод"
+          },
+          {
+            "TransactionID": "TX-B",
+            "Date": "2026-11-11",
+            "Amount": 16830000,
+            "Currency": "KZT",
+            "Direction": "Credit",
+            "AccountID": "ACC-B",
+            "Type": "Transfer",
+            "Status": "Confirmed",
+            "TransferID": null,
+            "Description": "Перевод"
+          }
+        ],
+        "transfers": []
+      },
+      "expected": {
+        "status": "NO_CANDIDATES",
+        "targetTransactionId": "TX-A",
+        "candidates": [],
+        "requiresUserConfirmation": true,
+        "transferIdCreated": false
+      }
+    },
+    {
+      "id": "FTC-03",
+      "title": "Разные валюты — пример §8",
+      "tags": [
+        "spec-example",
+        "currency-mismatch"
+      ],
+      "input": {
+        "targetTransactionId": "TX-A",
+        "transactions": [
+          {
+            "TransactionID": "TX-A",
+            "Date": "2026-11-10",
+            "Amount": 17000000,
+            "Currency": "KZT",
+            "Direction": "Debit",
+            "AccountID": "ACC-A",
+            "Type": "Transfer",
+            "Status": "Confirmed",
+            "TransferID": null,
+            "Description": "Перевод"
+          },
+          {
+            "TransactionID": "TX-B",
+            "Date": "2026-11-11",
+            "Amount": 17000000,
+            "Currency": "USD",
+            "Direction": "Credit",
+            "AccountID": "ACC-B",
+            "Type": "Transfer",
+            "Status": "Confirmed",
+            "TransferID": null,
+            "Description": "Перевод"
+          }
+        ],
+        "transfers": []
+      },
+      "expected": {
+        "status": "NO_CANDIDATES",
+        "targetTransactionId": "TX-A",
+        "candidates": [],
+        "requiresUserConfirmation": true,
+        "transferIdCreated": false
+      }
+    },
+    {
+      "id": "FTC-04",
+      "title": "Два возможных счёта — пример §8",
+      "tags": [
+        "spec-example",
+        "multiple-candidates"
+      ],
+      "input": {
+        "targetTransactionId": "TX-A",
+        "transactions": [
+          {
+            "TransactionID": "TX-A",
+            "Date": "2026-11-10",
+            "Amount": 42500000,
+            "Currency": "KZT",
+            "Direction": "Debit",
+            "AccountID": "ACC-A",
+            "Type": "Transfer",
+            "Status": "Confirmed",
+            "TransferID": null,
+            "Description": "Перевод на свои счета"
+          },
+          {
+            "TransactionID": "TX-B",
+            "Date": "2026-11-11",
+            "Amount": 42500000,
+            "Currency": "KZT",
+            "Direction": "Credit",
+            "AccountID": "ACC-B",
+            "Type": "Transfer",
+            "Status": "Confirmed",
+            "TransferID": null,
+            "Description": "Перевод на свои счета"
+          },
+          {
+            "TransactionID": "TX-C",
+            "Date": "2026-11-12",
+            "Amount": 42500000,
+            "Currency": "KZT",
+            "Direction": "Credit",
+            "AccountID": "ACC-C",
+            "Type": "Transfer",
+            "Status": "Confirmed",
+            "TransferID": null,
+            "Description": "Перевод"
+          }
+        ],
+        "transfers": []
+      },
+      "expected": {
+        "status": "CANDIDATES_FOUND",
+        "targetTransactionId": "TX-A",
+        "candidates": [
+          {
+            "transactionId": "TX-B",
+            "dateDiffDays": 1,
+            "descriptionMatch": "EXACT",
+            "rank": 1,
+            "reasons": [
+              "SAME_AMOUNT",
+              "SAME_CURRENCY",
+              "OPPOSITE_DIRECTION",
+              "DIFFERENT_ACCOUNT",
+              "DATE_WITHIN_WINDOW",
+              "DESCRIPTION_EXACT"
+            ]
+          },
+          {
+            "transactionId": "TX-C",
+            "dateDiffDays": 2,
+            "descriptionMatch": "CONTAINS",
+            "rank": 2,
+            "reasons": [
+              "SAME_AMOUNT",
+              "SAME_CURRENCY",
+              "OPPOSITE_DIRECTION",
+              "DIFFERENT_ACCOUNT",
+              "DATE_WITHIN_WINDOW",
+              "DESCRIPTION_CONTAINS"
+            ]
+          }
+        ],
+        "requiresUserConfirmation": true,
+        "selectedCandidate": null,
+        "transferIdCreated": false
+      }
+    },
+    {
+      "id": "FTC-05",
+      "title": "Целевая операция уже связана — пример §8",
+      "tags": [
+        "spec-example",
+        "already-linked"
+      ],
+      "input": {
+        "targetTransactionId": "TX-A",
+        "transactions": [
+          {
+            "TransactionID": "TX-A",
+            "Date": "2026-11-10",
+            "Amount": 17000000,
+            "Currency": "KZT",
+            "Direction": "Debit",
+            "AccountID": "ACC-A",
+            "Type": "Transfer",
+            "Status": "Confirmed",
+            "TransferID": "TR-001",
+            "Description": "Перевод"
+          },
+          {
+            "TransactionID": "TX-B",
+            "Date": "2026-11-11",
+            "Amount": 17000000,
+            "Currency": "KZT",
+            "Direction": "Credit",
+            "AccountID": "ACC-B",
+            "Type": "Transfer",
+            "Status": "Confirmed",
+            "TransferID": "TR-001",
+            "Description": "Перевод"
+          }
+        ],
+        "transfers": [
+          {
+            "TransferID": "TR-001",
+            "FromTransactionID": "TX-A",
+            "ToTransactionID": "TX-B",
+            "Amount": 17000000,
+            "Currency": "KZT",
+            "Status": "Confirmed"
+          }
+        ]
+      },
+      "expected": {
+        "status": "ALREADY_LINKED",
+        "targetTransactionId": "TX-A",
+        "candidates": [],
+        "requiresUserConfirmation": false
+      }
+    },
+    {
+      "id": "FTC-06",
+      "title": "Дата на нижней границе окна −3 дня",
+      "tags": [
+        "additional",
+        "date-boundary"
+      ],
+      "input": {
+        "targetTransactionId": "TX-A",
+        "transactions": [
+          {
+            "TransactionID": "TX-A",
+            "Date": "2026-11-10",
+            "Amount": 20987639,
+            "Currency": "KZT",
+            "Direction": "Debit",
+            "AccountID": "ACC-A",
+            "Type": "Transfer",
+            "Status": "Confirmed",
+            "TransferID": null,
+            "Description": "Пополнение собственного счёта"
+          },
+          {
+            "TransactionID": "TX-B",
+            "Date": "2026-11-07",
+            "Amount": 20987639,
+            "Currency": "KZT",
+            "Direction": "Credit",
+            "AccountID": "ACC-B",
+            "Type": "Transfer",
+            "Status": "Confirmed",
+            "TransferID": null,
+            "Description": "Пополнение собственного счёта"
+          }
+        ],
+        "transfers": [],
+        "windowDays": 3
+      },
+      "expected": {
+        "status": "CANDIDATES_FOUND",
+        "targetTransactionId": "TX-A",
+        "candidates": [
+          {
+            "transactionId": "TX-B",
+            "dateDiffDays": 3,
+            "descriptionMatch": "EXACT",
+            "rank": 1,
+            "reasons": [
+              "SAME_AMOUNT",
+              "SAME_CURRENCY",
+              "OPPOSITE_DIRECTION",
+              "DIFFERENT_ACCOUNT",
+              "DATE_WITHIN_WINDOW",
+              "DESCRIPTION_EXACT"
+            ]
+          }
+        ],
+        "requiresUserConfirmation": true,
+        "transferIdCreated": false
+      }
+    },
+    {
+      "id": "FTC-07",
+      "title": "Дата на верхней границе окна +3 дня",
+      "tags": [
+        "additional",
+        "date-boundary"
+      ],
+      "input": {
+        "targetTransactionId": "TX-A",
+        "transactions": [
+          {
+            "TransactionID": "TX-A",
+            "Date": "2026-11-10",
+            "Amount": 130123457,
+            "Currency": "KZT",
+            "Direction": "Debit",
+            "AccountID": "ACC-A",
+            "Type": "Transfer",
+            "Status": "Confirmed",
+            "TransferID": null,
+            "Description": "Между своими счетами"
+          },
+          {
+            "TransactionID": "TX-B",
+            "Date": "2026-11-13",
+            "Amount": 130123457,
+            "Currency": "KZT",
+            "Direction": "Credit",
+            "AccountID": "ACC-B",
+            "Type": "Transfer",
+            "Status": "Confirmed",
+            "TransferID": null,
+            "Description": "Между своими счетами"
+          }
+        ],
+        "transfers": [],
+        "windowDays": 3
+      },
+      "expected": {
+        "status": "CANDIDATES_FOUND",
+        "targetTransactionId": "TX-A",
+        "candidates": [
+          {
+            "transactionId": "TX-B",
+            "dateDiffDays": 3,
+            "descriptionMatch": "EXACT",
+            "rank": 1,
+            "reasons": [
+              "SAME_AMOUNT",
+              "SAME_CURRENCY",
+              "OPPOSITE_DIRECTION",
+              "DIFFERENT_ACCOUNT",
+              "DATE_WITHIN_WINDOW",
+              "DESCRIPTION_EXACT"
+            ]
+          }
+        ],
+        "requiresUserConfirmation": true,
+        "transferIdCreated": false
+      }
+    },
+    {
+      "id": "FTC-08",
+      "title": "Дата вне окна +4 дня",
+      "tags": [
+        "additional",
+        "date-outside-window"
+      ],
+      "input": {
+        "targetTransactionId": "TX-A",
+        "transactions": [
+          {
+            "TransactionID": "TX-A",
+            "Date": "2026-11-10",
+            "Amount": 6800017,
+            "Currency": "KZT",
+            "Direction": "Debit",
+            "AccountID": "ACC-A",
+            "Type": "Transfer",
+            "Status": "Confirmed",
+            "TransferID": null,
+            "Description": "Перевод на другой счёт"
+          },
+          {
+            "TransactionID": "TX-B",
+            "Date": "2026-11-14",
+            "Amount": 6800017,
+            "Currency": "KZT",
+            "Direction": "Credit",
+            "AccountID": "ACC-B",
+            "Type": "Transfer",
+            "Status": "Confirmed",
+            "TransferID": null,
+            "Description": "Перевод на другой счёт"
+          }
+        ],
+        "transfers": [],
+        "windowDays": 3
+      },
+      "expected": {
+        "status": "NO_CANDIDATES",
+        "targetTransactionId": "TX-A",
+        "candidates": [],
+        "requiresUserConfirmation": true,
+        "transferIdCreated": false
+      }
+    },
+    {
+      "id": "FTC-09",
+      "title": "Разница суммы в одну минимальную единицу",
+      "tags": [
+        "additional",
+        "amount-exactness"
+      ],
+      "input": {
+        "targetTransactionId": "TX-A",
+        "transactions": [
+          {
+            "TransactionID": "TX-A",
+            "Date": "2026-11-10",
+            "Amount": 17000000,
+            "Currency": "KZT",
+            "Direction": "Debit",
+            "AccountID": "ACC-A",
+            "Type": "Transfer",
+            "Status": "Confirmed",
+            "TransferID": null,
+            "Description": "Перевод"
+          },
+          {
+            "TransactionID": "TX-B",
+            "Date": "2026-11-10",
+            "Amount": 16999983,
+            "Currency": "KZT",
+            "Direction": "Credit",
+            "AccountID": "ACC-B",
+            "Type": "Transfer",
+            "Status": "Confirmed",
+            "TransferID": null,
+            "Description": "Перевод"
+          }
+        ],
+        "transfers": []
+      },
+      "expected": {
+        "status": "NO_CANDIDATES",
+        "targetTransactionId": "TX-A",
+        "candidates": [],
+        "requiresUserConfirmation": true,
+        "transferIdCreated": false
+      }
+    },
+    {
+      "id": "FTC-10",
+      "title": "Кандидат Archived исключается",
+      "tags": [
+        "additional",
+        "archived"
+      ],
+      "input": {
+        "targetTransactionId": "TX-A",
+        "transactions": [
+          {
+            "TransactionID": "TX-A",
+            "Date": "2026-11-10",
+            "Amount": 8500000,
+            "Currency": "KZT",
+            "Direction": "Debit",
+            "AccountID": "ACC-A",
+            "Type": "Transfer",
+            "Status": "Confirmed",
+            "TransferID": null,
+            "Description": "Перевод"
+          },
+          {
+            "TransactionID": "TX-B",
+            "Date": "2026-11-11",
+            "Amount": 8500000,
+            "Currency": "KZT",
+            "Direction": "Credit",
+            "AccountID": "ACC-B",
+            "Type": "Transfer",
+            "Status": "Archived",
+            "TransferID": null,
+            "Description": "Перевод"
+          }
+        ],
+        "transfers": []
+      },
+      "expected": {
+        "status": "NO_CANDIDATES",
+        "targetTransactionId": "TX-A",
+        "candidates": [],
+        "requiresUserConfirmation": true,
+        "transferIdCreated": false
+      }
+    },
+    {
+      "id": "FTC-11",
+      "title": "Целевая операция Archived не допускается",
+      "tags": [
+        "additional",
+        "archived",
+        "target-ineligible"
+      ],
+      "input": {
+        "targetTransactionId": "TX-A",
+        "transactions": [
+          {
+            "TransactionID": "TX-A",
+            "Date": "2026-11-10",
+            "Amount": 8500000,
+            "Currency": "KZT",
+            "Direction": "Debit",
+            "AccountID": "ACC-A",
+            "Type": "Transfer",
+            "Status": "Archived",
+            "TransferID": null,
+            "Description": "Перевод"
+          },
+          {
+            "TransactionID": "TX-B",
+            "Date": "2026-11-11",
+            "Amount": 8500000,
+            "Currency": "KZT",
+            "Direction": "Credit",
+            "AccountID": "ACC-B",
+            "Type": "Transfer",
+            "Status": "Confirmed",
+            "TransferID": null,
+            "Description": "Перевод"
+          }
+        ],
+        "transfers": []
+      },
+      "expected": {
+        "status": "TARGET_NOT_ELIGIBLE",
+        "targetTransactionId": "TX-A",
+        "candidates": [],
+        "requiresUserConfirmation": false
+      }
+    },
+    {
+      "id": "FTC-12",
+      "title": "Целевая операция Pending не допускается",
+      "tags": [
+        "additional",
+        "pending",
+        "target-ineligible"
+      ],
+      "input": {
+        "targetTransactionId": "TX-A",
+        "transactions": [
+          {
+            "TransactionID": "TX-A",
+            "Date": "2026-11-10",
+            "Amount": 8500000,
+            "Currency": "KZT",
+            "Direction": "Debit",
+            "AccountID": "ACC-A",
+            "Type": "Transfer",
+            "Status": "Pending",
+            "TransferID": null,
+            "Description": "Перевод"
+          },
+          {
+            "TransactionID": "TX-B",
+            "Date": "2026-11-11",
+            "Amount": 8500000,
+            "Currency": "KZT",
+            "Direction": "Credit",
+            "AccountID": "ACC-B",
+            "Type": "Transfer",
+            "Status": "Confirmed",
+            "TransferID": null,
+            "Description": "Перевод"
+          }
+        ],
+        "transfers": []
+      },
+      "expected": {
+        "status": "TARGET_NOT_ELIGIBLE",
+        "targetTransactionId": "TX-A",
+        "candidates": [],
+        "requiresUserConfirmation": false
+      }
+    },
+    {
+      "id": "FTC-13",
+      "title": "Отклонённая пара повторно не предлагается",
+      "tags": [
+        "additional",
+        "rejected-candidate"
+      ],
+      "input": {
+        "targetTransactionId": "TX-A",
+        "transactions": [
+          {
+            "TransactionID": "TX-A",
+            "Date": "2026-11-10",
+            "Amount": 8500000,
+            "Currency": "KZT",
+            "Direction": "Debit",
+            "AccountID": "ACC-A",
+            "Type": "Transfer",
+            "Status": "Confirmed",
+            "TransferID": null,
+            "Description": "Перевод"
+          },
+          {
+            "TransactionID": "TX-B",
+            "Date": "2026-11-11",
+            "Amount": 8500000,
+            "Currency": "KZT",
+            "Direction": "Credit",
+            "AccountID": "ACC-B",
+            "Type": "Transfer",
+            "Status": "Confirmed",
+            "TransferID": null,
+            "Description": "Перевод"
+          }
+        ],
+        "transfers": [],
+        "rejectedCandidateKeys": [
+          "TX-A|TX-B"
+        ]
+      },
+      "expected": {
+        "status": "NO_CANDIDATES",
+        "targetTransactionId": "TX-A",
+        "candidates": [],
+        "requiresUserConfirmation": true,
+        "transferIdCreated": false
+      }
+    }
+  ],
+  "confirmTransferPair": [
+    {
+      "id": "CTP-01",
+      "title": "Подтверждение корректной пары — пример §8",
+      "tags": [
+        "spec-example",
+        "success"
+      ],
+      "input": {
+        "debitTransactionId": "TX-A",
+        "creditTransactionId": "TX-B",
+        "confirmedBy": "synthetic-user",
+        "confirmedAt": "2026-12-02T09:00:00Z",
+        "transactions": [
+          {
+            "TransactionID": "TX-A",
+            "Date": "2026-11-10",
+            "Amount": 17000000,
+            "Currency": "KZT",
+            "Direction": "Debit",
+            "AccountID": "ACC-A",
+            "Type": "Transfer",
+            "Status": "Confirmed",
+            "TransferID": null,
+            "Description": "Перевод"
+          },
+          {
+            "TransactionID": "TX-B",
+            "Date": "2026-11-11",
+            "Amount": 17000000,
+            "Currency": "KZT",
+            "Direction": "Credit",
+            "AccountID": "ACC-B",
+            "Type": "Transfer",
+            "Status": "Confirmed",
+            "TransferID": null,
+            "Description": "Перевод"
+          }
+        ],
+        "transfers": []
+      },
+      "expected": {
+        "ok": true,
+        "transfer": {
+          "TransferID": "<UUID>",
+          "FromTransactionID": "TX-A",
+          "ToTransactionID": "TX-B",
+          "Amount": 17000000,
+          "Currency": "KZT",
+          "Status": "Confirmed",
+          "ConfirmedAt": "2026-12-02T09:00:00Z",
+          "ConfirmedBy": "synthetic-user"
+        },
+        "transactionUpdates": [
+          {
+            "TransactionID": "TX-A",
+            "TransferID": "<UUID>"
+          },
+          {
+            "TransactionID": "TX-B",
+            "TransferID": "<UUID>"
+          }
+        ],
+        "changeLogEvents": [
+          {
+            "EntityType": "Transfer",
+            "EntityID": "<UUID>",
+            "ChangeType": "Link"
+          },
+          {
+            "EntityType": "Transaction",
+            "EntityID": "TX-A",
+            "Field": "TransferID",
+            "ChangeType": "Link"
+          },
+          {
+            "EntityType": "Transaction",
+            "EntityID": "TX-B",
+            "Field": "TransferID",
+            "ChangeType": "Link"
+          }
+        ],
+        "assertions": [
+          "один UUID во всех связанных сущностях",
+          "входные массивы не мутированы"
+        ]
+      }
+    },
+    {
+      "id": "CTP-02",
+      "title": "Сумма изменилась после показа кандидатов — пример §8",
+      "tags": [
+        "spec-example",
+        "revalidation-failed"
+      ],
+      "input": {
+        "debitTransactionId": "TX-A",
+        "creditTransactionId": "TX-B",
+        "confirmedBy": "synthetic-user",
+        "confirmedAt": "2026-12-02T09:00:00Z",
+        "transactions": [
+          {
+            "TransactionID": "TX-A",
+            "Date": "2026-11-10",
+            "Amount": 17000000,
+            "Currency": "KZT",
+            "Direction": "Debit",
+            "AccountID": "ACC-A",
+            "Type": "Transfer",
+            "Status": "Confirmed",
+            "TransferID": null,
+            "Description": "Перевод"
+          },
+          {
+            "TransactionID": "TX-B",
+            "Date": "2026-11-11",
+            "Amount": 16830000,
+            "Currency": "KZT",
+            "Direction": "Credit",
+            "AccountID": "ACC-B",
+            "Type": "Transfer",
+            "Status": "Confirmed",
+            "TransferID": null,
+            "Description": "Перевод"
+          }
+        ],
+        "transfers": []
+      },
+      "expected": {
+        "ok": false,
+        "code": "PAIR_REVALIDATION_FAILED",
+        "transfer": null,
+        "transactionUpdates": [],
+        "changeLogEvents": [],
+        "inputUnchanged": true
+      }
+    },
+    {
+      "id": "CTP-03",
+      "title": "Одна сторона уже связана — пример §8",
+      "tags": [
+        "spec-example",
+        "already-linked"
+      ],
+      "input": {
+        "debitTransactionId": "TX-A",
+        "creditTransactionId": "TX-B",
+        "confirmedBy": "synthetic-user",
+        "confirmedAt": "2026-12-02T09:00:00Z",
+        "transactions": [
+          {
+            "TransactionID": "TX-A",
+            "Date": "2026-11-10",
+            "Amount": 17000000,
+            "Currency": "KZT",
+            "Direction": "Debit",
+            "AccountID": "ACC-A",
+            "Type": "Transfer",
+            "Status": "Confirmed",
+            "TransferID": null,
+            "Description": "Перевод"
+          },
+          {
+            "TransactionID": "TX-B",
+            "Date": "2026-11-11",
+            "Amount": 17000000,
+            "Currency": "KZT",
+            "Direction": "Credit",
+            "AccountID": "ACC-B",
+            "Type": "Transfer",
+            "Status": "Confirmed",
+            "TransferID": "TR-OLD",
+            "Description": "Перевод"
+          }
+        ],
+        "transfers": [
+          {
+            "TransferID": "TR-OLD",
+            "FromTransactionID": "TX-C",
+            "ToTransactionID": "TX-B",
+            "Amount": 17000000,
+            "Currency": "KZT",
+            "Status": "Confirmed"
+          }
+        ]
+      },
+      "expected": {
+        "ok": false,
+        "code": "ALREADY_LINKED",
+        "transfer": null,
+        "transactionUpdates": [],
+        "changeLogEvents": [],
+        "inputUnchanged": true
+      }
+    },
+    {
+      "id": "CTP-04",
+      "title": "Сумма отличается на одну минимальную единицу",
+      "tags": [
+        "additional",
+        "amount-mismatch"
+      ],
+      "input": {
+        "debitTransactionId": "TX-A",
+        "creditTransactionId": "TX-B",
+        "confirmedBy": "synthetic-user",
+        "confirmedAt": "2026-12-02T09:00:00Z",
+        "transactions": [
+          {
+            "TransactionID": "TX-A",
+            "Date": "2026-11-10",
+            "Amount": 20987639,
+            "Currency": "KZT",
+            "Direction": "Debit",
+            "AccountID": "ACC-A",
+            "Type": "Transfer",
+            "Status": "Confirmed",
+            "TransferID": null,
+            "Description": "Перевод"
+          },
+          {
+            "TransactionID": "TX-B",
+            "Date": "2026-11-11",
+            "Amount": 20987656,
+            "Currency": "KZT",
+            "Direction": "Credit",
+            "AccountID": "ACC-B",
+            "Type": "Transfer",
+            "Status": "Confirmed",
+            "TransferID": null,
+            "Description": "Перевод"
+          }
+        ],
+        "transfers": []
+      },
+      "expected": {
+        "ok": false,
+        "code": "PAIR_REVALIDATION_FAILED",
+        "transfer": null,
+        "transactionUpdates": [],
+        "changeLogEvents": [],
+        "inputUnchanged": true
+      }
+    },
+    {
+      "id": "CTP-05",
+      "title": "Дата за пределами ±3 календарных дней",
+      "tags": [
+        "additional",
+        "date-outside-window"
+      ],
+      "input": {
+        "debitTransactionId": "TX-A",
+        "creditTransactionId": "TX-B",
+        "confirmedBy": "synthetic-user",
+        "confirmedAt": "2026-12-02T09:00:00Z",
+        "transactions": [
+          {
+            "TransactionID": "TX-A",
+            "Date": "2026-11-10",
+            "Amount": 34000000,
+            "Currency": "KZT",
+            "Direction": "Debit",
+            "AccountID": "ACC-A",
+            "Type": "Transfer",
+            "Status": "Confirmed",
+            "TransferID": null,
+            "Description": "Перевод"
+          },
+          {
+            "TransactionID": "TX-B",
+            "Date": "2026-11-14",
+            "Amount": 34000000,
+            "Currency": "KZT",
+            "Direction": "Credit",
+            "AccountID": "ACC-B",
+            "Type": "Transfer",
+            "Status": "Confirmed",
+            "TransferID": null,
+            "Description": "Перевод"
+          }
+        ],
+        "transfers": []
+      },
+      "expected": {
+        "ok": false,
+        "code": "PAIR_REVALIDATION_FAILED",
+        "transfer": null,
+        "transactionUpdates": [],
+        "changeLogEvents": [],
+        "inputUnchanged": true
+      }
+    },
+    {
+      "id": "CTP-06",
+      "title": "Валюта отличается",
+      "tags": [
+        "additional",
+        "currency-mismatch"
+      ],
+      "input": {
+        "debitTransactionId": "TX-A",
+        "creditTransactionId": "TX-B",
+        "confirmedBy": "synthetic-user",
+        "confirmedAt": "2026-12-02T09:00:00Z",
+        "transactions": [
+          {
+            "TransactionID": "TX-A",
+            "Date": "2026-11-10",
+            "Amount": 34000000,
+            "Currency": "KZT",
+            "Direction": "Debit",
+            "AccountID": "ACC-A",
+            "Type": "Transfer",
+            "Status": "Confirmed",
+            "TransferID": null,
+            "Description": "Перевод"
+          },
+          {
+            "TransactionID": "TX-B",
+            "Date": "2026-11-11",
+            "Amount": 34000000,
+            "Currency": "USD",
+            "Direction": "Credit",
+            "AccountID": "ACC-B",
+            "Type": "Transfer",
+            "Status": "Confirmed",
+            "TransferID": null,
+            "Description": "Перевод"
+          }
+        ],
+        "transfers": []
+      },
+      "expected": {
+        "ok": false,
+        "code": "PAIR_REVALIDATION_FAILED",
+        "transfer": null,
+        "transactionUpdates": [],
+        "changeLogEvents": [],
+        "inputUnchanged": true
+      }
+    },
+    {
+      "id": "CTP-07",
+      "title": "Одна сторона Archived",
+      "tags": [
+        "additional",
+        "archived"
+      ],
+      "input": {
+        "debitTransactionId": "TX-A",
+        "creditTransactionId": "TX-B",
+        "confirmedBy": "synthetic-user",
+        "confirmedAt": "2026-12-02T09:00:00Z",
+        "transactions": [
+          {
+            "TransactionID": "TX-A",
+            "Date": "2026-11-10",
+            "Amount": 34000000,
+            "Currency": "KZT",
+            "Direction": "Debit",
+            "AccountID": "ACC-A",
+            "Type": "Transfer",
+            "Status": "Confirmed",
+            "TransferID": null,
+            "Description": "Перевод"
+          },
+          {
+            "TransactionID": "TX-B",
+            "Date": "2026-11-11",
+            "Amount": 34000000,
+            "Currency": "KZT",
+            "Direction": "Credit",
+            "AccountID": "ACC-B",
+            "Type": "Transfer",
+            "Status": "Archived",
+            "TransferID": null,
+            "Description": "Перевод"
+          }
+        ],
+        "transfers": []
+      },
+      "expected": {
+        "ok": false,
+        "code": "PAIR_REVALIDATION_FAILED",
+        "transfer": null,
+        "transactionUpdates": [],
+        "changeLogEvents": [],
+        "inputUnchanged": true
+      }
+    },
+    {
+      "id": "CTP-08",
+      "title": "Дата на границе +3 дня допустима",
+      "tags": [
+        "additional",
+        "date-boundary",
+        "success"
+      ],
+      "input": {
+        "debitTransactionId": "TX-A",
+        "creditTransactionId": "TX-B",
+        "confirmedBy": "synthetic-user",
+        "confirmedAt": "2026-12-02T09:00:00Z",
+        "transactions": [
+          {
+            "TransactionID": "TX-A",
+            "Date": "2026-11-10",
+            "Amount": 34000000,
+            "Currency": "KZT",
+            "Direction": "Debit",
+            "AccountID": "ACC-A",
+            "Type": "Transfer",
+            "Status": "Confirmed",
+            "TransferID": null,
+            "Description": "Перевод"
+          },
+          {
+            "TransactionID": "TX-B",
+            "Date": "2026-11-13",
+            "Amount": 34000000,
+            "Currency": "KZT",
+            "Direction": "Credit",
+            "AccountID": "ACC-B",
+            "Type": "Transfer",
+            "Status": "Confirmed",
+            "TransferID": null,
+            "Description": "Перевод"
+          }
+        ],
+        "transfers": []
+      },
+      "expected": {
+        "ok": true,
+        "transfer": {
+          "TransferID": "<UUID>",
+          "FromTransactionID": "TX-A",
+          "ToTransactionID": "TX-B",
+          "Amount": 34000000,
+          "Currency": "KZT",
+          "Status": "Confirmed",
+          "ConfirmedAt": "2026-12-02T09:00:00Z",
+          "ConfirmedBy": "synthetic-user"
+        },
+        "transactionUpdates": [
+          {
+            "TransactionID": "TX-A",
+            "TransferID": "<UUID>"
+          },
+          {
+            "TransactionID": "TX-B",
+            "TransferID": "<UUID>"
+          }
+        ],
+        "changeLogEvents": [
+          {
+            "EntityType": "Transfer",
+            "EntityID": "<UUID>",
+            "ChangeType": "Link"
+          },
+          {
+            "EntityType": "Transaction",
+            "EntityID": "TX-A",
+            "Field": "TransferID",
+            "ChangeType": "Link"
+          },
+          {
+            "EntityType": "Transaction",
+            "EntityID": "TX-B",
+            "Field": "TransferID",
+            "ChangeType": "Link"
+          }
+        ]
+      }
+    }
+  ]
+}
