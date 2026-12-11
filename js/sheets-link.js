@@ -10,6 +10,7 @@
 import { createSheetsApi } from './sheets-api.js';
 import { commitImport as defaultCommitImport } from './import-commit.js';
 import { loadPossibleDuplicates as loadPairs, resolvePossibleDuplicate } from './duplicate-review.js';
+import { loadRecentImports as loadImports, cancelImport as cancelImportRun } from './import-cancel.js';
 import { resolveConfig } from './spreadsheet-setting.js';
 
 /**
@@ -51,5 +52,9 @@ export function createSheetsLink({
   const loadPossibleDuplicates = async () => loadPairs(getApi());
   const resolveDuplicate = async ({ duplicateCheckId, decision }) => resolvePossibleDuplicate({ sheetsApi: getApi(), duplicateCheckId, decision, now: now() });
 
-  return Object.freeze({ config, getApi, loadTransactions, onConfirm, loadPossibleDuplicates, resolveDuplicate });
+  // QUEUE-13: последние импорты и отмена импорта (раздел «Импорт»).
+  const loadRecentImports = async () => loadImports(getApi());
+  const cancelImport = async ({ importId }) => cancelImportRun({ sheetsApi: getApi(), importId, now: now() });
+
+  return Object.freeze({ config, getApi, loadTransactions, onConfirm, loadPossibleDuplicates, resolveDuplicate, loadRecentImports, cancelImport });
 }

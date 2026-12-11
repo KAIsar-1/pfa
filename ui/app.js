@@ -169,6 +169,7 @@ export function startApp({
       destroySections();
     } else if (current === 'import' && !importSection) {
       const options = link.onConfirm ? { onConfirm: link.onConfirm } : {}; // пока записи нет, onConfirm не передаётся
+      if (link.loadRecentImports && link.cancelImport) options.recentImports = { load: link.loadRecentImports, cancel: link.cancelImport };
       importSection = safeMount(shell.importSlot, () => mountImport({ root: shell.importSlot, documentRef, ...options }));
     } else if (current === 'operations') {
       if (!operationsSection) {

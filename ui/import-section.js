@@ -1,5 +1,6 @@
 
 import { readPdf as defaultReadPdf } from '../js/pdf-engine.js';
+import { mountRecentImports } from './recent-imports.js';
 import {
   formatMinor,
   buildPreview as defaultBuildPreview
@@ -163,6 +164,8 @@ export function mountImportSection({
   documentRef,
   readPdf: readPdfImpl = defaultReadPdf,
   onConfirm,
+  // QUEUE-13: { load, cancel } — блок «Последние импорты» под карточкой импорта.
+  recentImports = null,
   buildPreview: buildPreviewImpl = defaultBuildPreview,
   formatMinor: formatMinorImpl = formatMinor
 } = {}) {
@@ -538,6 +541,7 @@ export function mountImportSection({
         });
       }
       confirmButton.textContent = 'Импорт завершён';
+      recent?.reload();
     } catch (error) {
       if (destroyed) return;
       showResult('err', { text: getErrorMessage(error) });
@@ -1072,6 +1076,12 @@ export function mountImportSection({
   fileInput.addEventListener('change', onFileChange);
   confirmButton.addEventListener('click', confirmImport);
 
+  let recent = null;
+  if (recentImports && typeof recentImports.load === 'function' && typeof recentImports.cancel === 'function') {
+    const host = add(root, makeElement(documentRef, 'div', 'recent-imports-slot'));
+    recent = mountRecentImports({ root: host, documentRef, loadRecentImports: recentImports.load, cancelImport: recentImports.cancel });
+  }
+
   return {
     /** Идёт запись импорта в таблицу (смену таблицы и перезагрузку в это время не делаем). */
     isBusy: () => confirming,
@@ -1083,6 +1093,7 @@ export function mountImportSection({
 
       fileInput.removeEventListener('change', onFileChange);
       confirmButton.removeEventListener('click', confirmImport);
+      recent?.destroy();
 
       clear(root);
     }
