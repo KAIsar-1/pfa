@@ -9,6 +9,7 @@
 //   отключает запись: onConfirm не определён и кнопка подтверждения в разделе «Импорт» не включается.
 import { createSheetsApi } from './sheets-api.js';
 import { fetchAccountEmail } from './google-account.js';
+import { createTableSync } from './table-sync.js';
 import { commitImport as defaultCommitImport } from './import-commit.js';
 import { loadPossibleDuplicates as loadPairs, resolvePossibleDuplicate } from './duplicate-review.js';
 import { loadRecentImports as loadImports, cancelImport as cancelImportRun } from './import-cancel.js';
@@ -26,6 +27,7 @@ import { resolveConfig } from './spreadsheet-setting.js';
  */
 export function createSheetsLink({
   auth, config = resolveConfig(), fetchImpl, createApi = createSheetsApi, commitImport = defaultCommitImport, now = () => new Date(),
+  origin = globalThis.location?.origin,
 } = {}) {
   if (!auth || typeof auth !== 'object') throw new TypeError('auth обязателен');
   let api = null;
@@ -65,5 +67,14 @@ export function createSheetsLink({
     return email ? auth.rememberAccount(email) : false;
   }
 
-  return Object.freeze({ config, getApi, rememberAccount, loadTransactions, onConfirm, loadPossibleDuplicates, resolveDuplicate, loadRecentImports, cancelImport });
+  // W33: таблица этого аккаунта на этом сайте — Google Диск (папка приложения) и браузер.
+  const tableSync = typeof auth.getState !== 'function' ? null : createTableSync({
+    auth,
+    getAccessToken: readToken,
+    fetchImpl: (...args) => (fetchImpl ?? globalThis.fetch?.bind(globalThis))(...args),
+    origin: typeof origin === 'string' ? origin : 'http://localhost',
+    readLocal: () => config?.SPREADSHEET_ID ?? null,
+  });
+
+  return Object.freeze({ config, getApi, rememberAccount, tableSync, loadTransactions, onConfirm, loadPossibleDuplicates, resolveDuplicate, loadRecentImports, cancelImport });
 }

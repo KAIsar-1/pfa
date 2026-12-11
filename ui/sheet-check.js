@@ -15,6 +15,7 @@ import { createIcon } from './icons.js';
 export const ACTION = Object.freeze({
   CHECK: 'check', PREPARE: 'prepare', CONFIRM: 'confirm', CANCEL: 'cancel', SIGN_IN: 'sign-in', NONE: 'none',
   CHOOSE: 'choose', SAVE: 'save', CANCEL_CHOOSE: 'cancel-choose', FORGET: 'forget',
+  USE_DRIVE: 'use-drive', USE_LOCAL: 'use-local',
 });
 
 // Тексты. ВАЖНО: часть формулировок взята из ТЗ 1.3 §26.11 и спецификации §4.5/§8.8, заголовок «Таблица не
@@ -37,12 +38,21 @@ const TEXTS = {
   initFailed: { tone: 'err', tag: 'Ошибка создания', icon: 'server', title: 'Листы созданы не полностью', text: 'Создание остановилось. Ничего не удалялось. Проверьте таблицу: повторное создание возможно только после нового подтверждения.' },
   initBlocked: { tone: 'err', tag: 'Создание остановлено', icon: 'denied', title: 'Создание листов остановлено', text: 'Структура таблицы не подходит для автоматического создания. Данные не удалялись и не переименовывались. Проверьте таблицу.' },
   choose: { tone: 'wn', tag: 'Таблица', icon: 'table', title: 'Подключите Google Таблицу', text: 'Вставьте ссылку на свою Google Таблицу из адресной строки браузера. Ссылка хранится только в этом браузере: на сайт и в код приложения она не попадает. На другом устройстве её нужно вставить ещё раз.' },
+  chooseDrive: { tone: 'wn', tag: 'Таблица', icon: 'table', title: 'Подключите Google Таблицу', text: 'Вставьте ссылку на свою Google Таблицу из адресной строки браузера. Она запомнится в вашем аккаунте Google (в скрытой папке приложения на Диске) и в этом браузере, на других устройствах вставлять её не нужно. На сайт и в код приложения ссылка не попадает.' },
+  syncing: { tag: 'Настройки', icon: 'clock', title: 'Ищем вашу таблицу', text: 'Читаем настройки приложения в вашем Google Диске. Таблица при этом не изменяется.' },
+  conflict: { tone: 'wn', tag: 'Две таблицы', icon: 'table', title: 'В аккаунте сохранена другая таблица', text: 'В вашем аккаунте Google запомнена одна таблица, а в этом браузере — другая. Какую использовать? Выбранная запомнится в аккаунте; вторая таблица не меняется.' },
 };
+// W33: пояснение к карточке, если настройки с Диска не загружены или доступ к Диску не выдан.
+const DRIVE_NOTES = Object.freeze({
+  'drive-error': ' Настройки с Google Диска сейчас не загружены: используется таблица, сохранённая в этом браузере.',
+  'drive-off': ' Доступ к Google Диску не выдан: таблица запоминается только в этом браузере.',
+});
 const CHOOSE_FIELD = Object.freeze({ label: 'Ссылка на Google Таблицу', placeholder: 'https://docs.google.com/spreadsheets/d/…' });
 const CHOOSE_ERRORS = Object.freeze({
   busy: 'Сейчас идёт запись импорта. Дождитесь её окончания и повторите.',
   invalid: 'Это не похоже на ссылку на Google Таблицу. Скопируйте адрес таблицы целиком из адресной строки.',
   storage: 'Браузер не дал сохранить или убрать ссылку (возможно, запрещено хранение данных сайта). Разрешите его и повторите.',
+  drive: 'Не удалось запомнить таблицу в Google Диске. Проверьте подключение и повторите.',
 });
 const AFTER_WRITE_NOTE = ' Часть листов могла быть уже создана: проверьте таблицу.';
 
@@ -151,7 +161,8 @@ function rowsFor(state) {
   const checked = formatTime(state.checkedAt);
   const make = (table, structure) => ({ table, structure, checked });
   switch (state.phase) {
-    case 'checking': return make(ROW_VALUES.tableChecking, ROW_VALUES.structureNone);
+    case 'checking': case 'syncing': return make(ROW_VALUES.tableChecking, ROW_VALUES.structureNone);
+    case 'conflict': return make(ROW_VALUES.tableNotChosen, ROW_VALUES.structureNone);
     case 'choose': return state.cancellable ? rowsFor(state.previous ?? { phase: 'idle' }) : make(ROW_VALUES.tableNotChosen, ROW_VALUES.structureNone);
     case 'ready': return make(ROW_VALUES.tableOk, ROW_VALUES.structureReady);
     case 'not-prepared': case 'confirm': case 'initializing': return make(ROW_VALUES.tableOk, ROW_VALUES.structureNeedsInit);
@@ -170,18 +181,28 @@ function rowsFor(state) {
  */
 export function buildSheetView(state = { phase: 'idle' }) {
   const rows = rowsFor(state);
+  const note = DRIVE_NOTES[state.driveNote] ?? '';
   const make = (card, buttons, items = [], text = card.text, form = null) => ({ tone: card.tone ?? '', tag: card.tag, icon: card.icon, title: card.title, text, items, buttons, form });
   switch (state.phase) {
     case 'checking':
       return { rows, card: make(TEXTS.checking, []) };
-    case 'ready':
-      return { rows, card: make(state.initialized ? TEXTS.initialized : TEXTS.ready, [CHECK_AGAIN, CHANGE_SHEET], [], undefined) };
+    case 'syncing':
+      return { rows, card: make(TEXTS.syncing, []) };
+    case 'conflict': {
+      const card = make(TEXTS.conflict, [button('Таблица из аккаунта', ACTION.USE_DRIVE, 'primary', Boolean(state.saving)), button('Таблица этого браузера', ACTION.USE_LOCAL, 'secondary', Boolean(state.saving))]);
+      return { rows, card: { ...card, form: state.problem ? { hidden: true, error: CHOOSE_ERRORS[state.problem] ?? '' } : null } };
+    }
+    case 'ready': {
+      const card = state.initialized ? TEXTS.initialized : TEXTS.ready;
+      return { rows, card: make(card, [CHECK_AGAIN, CHANGE_SHEET], [], `${card.text}${note}`) };
+    }
     case 'choose': {
-      const buttons = [button('Сохранить', ACTION.SAVE, 'primary')];
+      const buttons = [button('Сохранить', ACTION.SAVE, 'primary', Boolean(state.saving))];
       if (state.cancellable) buttons.push(button('Отмена', ACTION.CANCEL_CHOOSE));
       if (state.stored) buttons.push(button('Забыть ссылку на этом устройстве', ACTION.FORGET));
       const form = { ...CHOOSE_FIELD, value: state.draft ?? '', error: CHOOSE_ERRORS[state.problem] ?? '' };
-      return { rows, card: make(TEXTS.choose, buttons, [], undefined, form) };
+      const card = state.driveOn ? TEXTS.chooseDrive : TEXTS.choose;
+      return { rows, card: make(card, buttons, [], `${card.text}${state.driveOn ? '' : note}`, form) };
     }
     case 'not-prepared':
       return { rows, card: make(TEXTS.notPrepared, [button('Подготовить таблицу', ACTION.PREPARE, 'primary'), CHECK_AGAIN]) };
@@ -240,7 +261,7 @@ function defaultCreateApi({ auth, config }) {
 export function createSheetCheck({
   auth, config = resolveConfig(), createApi = defaultCreateApi, now = () => new Date(), onChange = () => {}, applicationVersion = '',
   onSpreadsheetSaved = defaultOnSpreadsheetSaved, onSpreadsheetForgotten = defaultOnSpreadsheetForgotten, isBusy = () => false,
-  hasStoredSpreadsheet = () => readStoredSpreadsheetId() !== null,
+  hasStoredSpreadsheet = () => readStoredSpreadsheetId() !== null, tableSync = null,
 } = {}) {
   if (!auth || typeof auth.getState !== 'function' || typeof auth.subscribe !== 'function') throw new TypeError('auth с getState() и subscribe() обязателен');
   let state = Object.freeze({ phase: 'idle', checkedAt: null });
@@ -248,8 +269,11 @@ export function createSheetCheck({
   let checkedAt = null;
   let api = null;
   let unsubscribe = null;
+  let synced = false;      // W33: сверка с Google Диском выполняется один раз за открытие страницы
+  let driveNote = null;
+  const driveOn = () => Boolean(tableSync?.isDriveGranted?.());
 
-  const set = (next) => { state = Object.freeze({ ...next, checkedAt }); onChange(state); };
+  const set = (next) => { state = Object.freeze({ ...next, checkedAt, driveNote }); onChange(state); };
   const signedIn = () => auth.getState().status === 'signed_in';
 
   function getApi() {
@@ -265,11 +289,25 @@ export function createSheetCheck({
   }
 
   async function check() {
-    if (state.phase === 'checking' || state.phase === 'initializing') return;
+    if (state.phase === 'checking' || state.phase === 'initializing' || state.phase === 'syncing') return;
     if (!signedIn()) { reset(); return; }
     const run = ++generation;
     let client;
-    if (typeof config?.SPREADSHEET_ID !== 'string' || !config.SPREADSHEET_ID.trim()) { set({ phase: 'choose', cancellable: false }); return; } // таблица на этом устройстве не выбрана
+    if (tableSync && !synced) {
+      set({ phase: 'syncing' });
+      let result;
+      try { result = await tableSync.run(); } catch { result = { action: 'local', note: 'drive-error' }; }
+      if (run !== generation) return;
+      synced = true;
+      driveNote = result?.note ?? null;
+      if (result?.action === 'adopt') {
+        // В браузере пусто, в аккаунте есть: запомнить и перезагрузить, чтобы все разделы взяли эту таблицу.
+        if (!onSpreadsheetSaved(result.id)) set({ phase: 'choose', cancellable: false, driveOn: driveOn(), problem: 'storage' });
+        return;
+      }
+      if (result?.action === 'conflict') { set({ phase: 'conflict', driveId: result.driveId, localId: result.localId }); return; }
+    }
+    if (typeof config?.SPREADSHEET_ID !== 'string' || !config.SPREADSHEET_ID.trim()) { set({ phase: 'choose', cancellable: false, driveOn: driveOn() }); return; } // таблица на этом устройстве не выбрана
     try { client = getApi(); } catch { set({ phase: 'error', error: { kind: 'temporary', afterWrite: false } }); return; }
     set({ phase: 'checking' });
     try {
@@ -318,7 +356,33 @@ export function createSheetCheck({
   /** «Сменить таблицу»: показать поле для ссылки. Таблица не меняется. */
   function chooseSpreadsheet() {
     if (!['ready', 'error', 'mismatch', 'not-prepared'].includes(state.phase)) return false;
-    set({ phase: 'choose', cancellable: true, previous: state, stored: Boolean(hasStoredSpreadsheet()) });
+    set({ phase: 'choose', cancellable: true, previous: state, stored: Boolean(hasStoredSpreadsheet()), driveOn: driveOn() });
+    return true;
+  }
+
+  /** W33: на Диске и в браузере разные таблицы — взять таблицу из аккаунта. */
+  function useDriveTable() {
+    if (state.phase !== 'conflict' || state.saving) return false;
+    if (isBusy()) { set({ ...state, problem: 'busy' }); return false; }
+    if (!onSpreadsheetSaved(state.driveId)) { set({ ...state, problem: 'storage' }); return false; }
+    return true;
+  }
+
+  /** W33: оставить таблицу этого браузера и запомнить её в аккаунте. */
+  async function useLocalTable() {
+    if (state.phase !== 'conflict' || state.saving) return false;
+    const conflict = state;
+    const run = generation;
+    set({ ...conflict, saving: true, problem: null });
+    try {
+      await tableSync.save(conflict.localId);
+    } catch {
+      if (run === generation) set({ ...conflict, saving: false, problem: 'drive' });
+      return false;
+    }
+    if (run !== generation) return false;
+    set({ phase: 'idle' });
+    await check();
     return true;
   }
 
@@ -331,11 +395,25 @@ export function createSheetCheck({
 
   /** Сохранить ссылку на этом устройстве. Неверная ссылка не сохраняется. */
   function saveSpreadsheet(text) {
-    if (state.phase !== 'choose') return false;
+    if (state.phase !== 'choose' || state.saving) return false;
     const id = parseSpreadsheetInput(text);
     const draft = typeof text === 'string' ? text : '';
     if (!id) { set({ ...state, draft, problem: 'invalid' }); return false; }
     if (isBusy()) { set({ ...state, draft, problem: 'busy' }); return false; }
+    if (tableSync && driveOn()) {
+      // W33: сначала в аккаунт (Диск), потом в браузер; без записи на Диск таблица не меняется.
+      const choosing = state;
+      const run = generation;
+      set({ ...choosing, draft, saving: true, problem: null });
+      return tableSync.save(id).then(() => {
+        if (run !== generation) return false;
+        if (!onSpreadsheetSaved(id)) { set({ ...choosing, draft, saving: false, problem: 'storage' }); return false; }
+        return true;
+      }, () => {
+        if (run === generation) set({ ...choosing, draft, saving: false, problem: 'drive' });
+        return false;
+      });
+    }
     if (!onSpreadsheetSaved(id)) { set({ ...state, draft, problem: 'storage' }); return false; }
     return true;
   }
@@ -371,7 +449,7 @@ export function createSheetCheck({
     generation += 1;
   }
 
-  return Object.freeze({ start, stop, check, requestInit, cancelInit, confirmInit, chooseSpreadsheet, cancelChoose, saveSpreadsheet, forgetSpreadsheet, getState: () => state });
+  return Object.freeze({ start, stop, check, requestInit, cancelInit, confirmInit, chooseSpreadsheet, cancelChoose, saveSpreadsheet, forgetSpreadsheet, useDriveTable, useLocalTable, getState: () => state });
 }
 
 // ---------- DOM ----------
@@ -408,6 +486,8 @@ export function mountSheetCheck({ root, auth, documentRef = globalThis.document,
     if (action === ACTION.CHOOSE) { controller.chooseSpreadsheet(); return; }
     if (action === ACTION.CANCEL_CHOOSE) { controller.cancelChoose(); return; }
     if (action === ACTION.FORGET) { controller.forgetSpreadsheet(); return; }
+    if (action === ACTION.USE_DRIVE) { controller.useDriveTable(); return; }
+    if (action === ACTION.USE_LOCAL) { controller.useLocalTable(); return; }
     if (action === ACTION.SAVE) { controller.saveSpreadsheet(field?.value ?? ''); return; }
     if (action === ACTION.CHECK) controller.check();
     else if (action === ACTION.PREPARE) controller.requestInit();
@@ -448,7 +528,13 @@ export function mountSheetCheck({ root, auth, documentRef = globalThis.document,
       parts.push(list);
     }
     let field = null;
-    if (view.card.form) {
+    if (view.card.form?.hidden) {
+      if (view.card.form.error) {
+        const error = make('p', 'field-error', view.card.form.error);
+        error.setAttribute('role', 'alert');
+        parts.push(error);
+      }
+    } else if (view.card.form) {
       const label = make('label', 'sheet-field');
       field = make('input');
       field.type = 'url';
