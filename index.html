@@ -4,14 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
-<meta
-  name="pdfjs-worker"
-  content="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js"
->
-<script
-  defer
-  src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js">
-</script>
+<meta name="pdfjs-worker" content="./vendor/pdfjs/pdf.worker.min.mjs">
 <title>Personal Finance Analyzer</title>
 <link rel="stylesheet" href="./css/app.css">
 <link rel="stylesheet" href="./css/operations.css">
@@ -19,6 +12,7 @@
 <body>
 <div id="app"></div>
 <noscript><p style="padding:16px">Для работы приложения нужен JavaScript.</p></noscript>
+<script type="module" src="./vendor/pdfjs/pdf.min.mjs"></script>
 <script type="module" src="./ui/app.js"></script>
 </body>
 </html>

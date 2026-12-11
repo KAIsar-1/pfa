@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="pdfjs-worker" content="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js">
+<meta name="pdfjs-worker" content="./vendor/pdfjs/pdf.worker.min.mjs">
 <title>Импорт Kaspi Gold</title>
 <style>
   :root {
@@ -88,7 +88,7 @@
     <p class="note">Кнопки Import confirmed и Save draft станут активны после подключения Google Sheets и IndexedDB. Дубликаты ищутся внутри файла; сравнение с реестром подключится вместе с Google Sheets.</p>
   </section>
 </main>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script type="module" src="./vendor/pdfjs/pdf.min.mjs"></script>
 <script type="module" src="./ui/import-page.js"></script>
 </body>
 </html>
