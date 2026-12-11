@@ -17,9 +17,10 @@ export function pickScreen(status, everSignedIn) {
   return everSignedIn ? 'shell-relogin' : 'login';
 }
 
-/** Разделы каркаса: по макету только эти три (R-14); вход в Google — в шапке и в разделе «Подключение». */
+/** Разделы каркаса: по макету только эти три (R-14). W35: первый раздел — «Настройки» (вход, таблица, выход);
+ * адрес #connection сохранён ради старых ссылок, #settings ведёт туда же. */
 const SECTIONS = [
-  { id: 'connection', label: 'Подключение', icon: 'user' },
+  { id: 'connection', label: 'Настройки', icon: 'user' },
   { id: 'import', label: 'Импорт', icon: 'import' },
   { id: 'operations', label: 'Операции', icon: 'operations' },
 ];
@@ -28,11 +29,15 @@ const LOCKED_HINT = 'Станет доступно, когда таблица п
 // Неудачная повторная проверка не доказывает, что таблица пропала: разделы остаются на месте.
 const SOFT_ERRORS = new Set(['auth', 'rate-limit', 'temporary']);
 
-/** '#import' -> 'import'; всё неизвестное -> 'connection'. */
+/** '#import' -> 'import'; '#settings' -> 'connection'; всё неизвестное -> 'connection'. */
 export function sectionFromHash(hash) {
   const id = String(hash ?? '').replace(/^#/, '');
+  if (id === 'settings') return 'connection';
   return SECTION_IDS.includes(id) ? id : 'connection';
 }
+
+/** W35: без адреса раздела приложение само открывает «Импорт», как только таблица готова. */
+const openImportWhenReady = (hash) => String(hash ?? '').replace(/^#/, '') === '';
 
 /**
  * Разделы «Импорт» и «Операции» доступны, когда таблица готова. «Готово» запоминается: пока идёт повторный вход
@@ -71,6 +76,7 @@ export function startApp({
   let operationsSection = null;
   let tableReady = false;        // разделы «Импорт» и «Операции» доступны только при готовой таблице
   let requested = sectionFromHash(windowRef?.location?.hash);
+  let autoImport = openImportWhenReady(windowRef?.location?.hash);
   let shownSection = null;
 
   function clearScreen() {
@@ -185,10 +191,22 @@ export function startApp({
 
   function onSheetState(state) {
     tableReady = nextTableReady(tableReady, state);
+    if (tableReady && autoImport) { autoImport = false; if (requested === 'connection') requested = 'import'; }
+    renderSheetLink();
     applySection();
   }
 
+  /** W35: ссылка «Открыть таблицу» в «Настройках». */
+  function renderSheetLink() {
+    if (!shell) return;
+    const id = link.config?.SPREADSHEET_ID;
+    if (!tableReady || typeof id !== 'string' || !/^[A-Za-z0-9_-]{25,128}$/.test(id)) { shell.sheetLinkRow.hidden = true; return; }
+    shell.sheetLink.setAttribute('href', `https://docs.google.com/spreadsheets/d/${id}/edit`);
+    shell.sheetLinkRow.hidden = false;
+  }
+
   function onHashChange() {
+    autoImport = false;
     requested = sectionFromHash(windowRef?.location?.hash);
     applySection();
   }
@@ -228,19 +246,31 @@ export function startApp({
     const confirmSlot = make('div', 'slot');
     const bannerSlot = make('div', 'slot');
     const head = make('div', 'page-head');
-    const title = make('h1', null, 'Подключение');
+    const title = make('h1', null, 'Настройки');
     head.append(make('div', 'eyebrow', 'ЛИЧНЫЕ ФИНАНСЫ / V1.0'), title); // надзаголовок страницы из макета
     const card = make('section', 'card');
     const sectionHead = make('div', 'section-head');
     const titles = make('div');
-    titles.append(make('div', 'eyebrow', '01 / GOOGLE SHEETS'), make('h2', null, 'Подключение'));
+    titles.append(make('div', 'eyebrow', '01 / GOOGLE SHEETS'), make('h2', null, 'Настройки'));
     const statePill = make('span', 'pill good');
     sectionHead.append(titles, statePill);
     const loginValue = make('b');
     const loginRow = make('div', 'kv');
     loginRow.append(make('span', null, 'Вход в Google'), loginValue);
     const sheetSlot = make('div'); // сюда ui/sheet-check.js кладёт статусы таблицы и карточку состояния
-    card.append(sectionHead, loginRow, sheetSlot);
+    // W35: ссылка на текущую таблицу и выход из аккаунта — в «Настройках».
+    const sheetLinkRow = make('div', 'kv');
+    const sheetLink = make('a', null, 'Открыть в Google Таблицах');
+    sheetLink.setAttribute('target', '_blank');
+    sheetLink.setAttribute('rel', 'noopener noreferrer');
+    sheetLinkRow.append(make('span', null, 'Таблица'), sheetLink);
+    sheetLinkRow.hidden = true;
+    const accountRow = make('div', 'btns settings-exit');
+    const exitButton = make('button', 'secondary', 'Выйти из аккаунта Google');
+    exitButton.type = 'button';
+    exitButton.addEventListener('click', showExitConfirm);
+    accountRow.append(exitButton);
+    card.append(sectionHead, loginRow, sheetLinkRow, sheetSlot, accountRow);
     const importSlot = make('div');
     const operationsSlot = make('div');
     importSlot.hidden = true;
@@ -250,7 +280,7 @@ export function startApp({
     workspace.append(header, main);
     wrap.append(aside, workspace);
     root.append(wrap);
-    shell = { statusPill, statePill, loginValue, confirmSlot, bannerSlot, exit, nav, title, connectionCard: card, importSlot, operationsSlot };
+    shell = { statusPill, statePill, loginValue, confirmSlot, bannerSlot, exit, nav, title, connectionCard: card, importSlot, operationsSlot, sheetLinkRow, sheetLink };
     // Клиент Sheets общий с разделами; тесты могут подменить createApi через sheetOptions.
     sheetCheck = mountSheetCheck({ root: sheetSlot, auth, documentRef, onState: onSheetState, createApi: () => link.getApi(), config: link.config ?? undefined, tableSync: link.tableSync ?? null, isBusy: () => Boolean(importSection?.isBusy?.()), ...sheetOptions });
     applySection();
@@ -275,7 +305,7 @@ export function startApp({
     });
     const buttons = make('div', 'btns');
     buttons.append(cancel, confirm);
-    card.append(make('div', 'tag', 'Подтверждение выхода'), heading, make('p', null, 'После выхода, чтобы снова работать с таблицей, потребуется войти в Google ещё раз.'), buttons);
+    card.append(make('div', 'tag', 'Подтверждение выхода'), heading, make('p', null, 'Вход будет удалён с этого устройства. Чтобы снова работать с таблицей, потребуется войти в Google ещё раз. Таблица не меняется.'), buttons);
     shell.confirmSlot.append(card);
     cancel.focus?.();
   }

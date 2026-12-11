@@ -32,7 +32,7 @@ async function start({ ready }) {
   const link = { getApi: () => api, loadTransactions: async () => ({ rows: [] }) };
   const root = new FakeEl('div');
   const stub = () => ({ reload() {}, destroy() {} });
-  const app = startApp({ root, auth, documentRef: fakeDocument(), watchOptions: { setTimeoutFn: null }, link, windowRef: { location: { hash: '' } }, sections: { mountImport: stub, mountOperations: stub } });
+  const app = startApp({ root, auth, documentRef: fakeDocument(), watchOptions: { setTimeoutFn: null }, link, windowRef: { location: { hash: '#connection' } }, sections: { mountImport: stub, mountOperations: stub } });
   auth.set('signed_in');
   await settle();
   const nav = root.find((n) => n.tagName === 'nav');
@@ -62,10 +62,10 @@ test('доступный пункт размечен как «Импорт» в 
   root.find((n) => n.tagName === 'a' && n.attrs.href === '#connection'); // текущий — «Подключение»
   const current = items[0].find((n) => n.tagName === 'a');
   assert.ok(hasClass(current, 'nav-import'));
-  assert.deepEqual([current.attrs.href, current.attrs['aria-current'], current.attrs.title], ['#connection', 'page', 'Подключение']);
+  assert.deepEqual([current.attrs.href, current.attrs['aria-current'], current.attrs.title], ['#connection', 'page', 'Настройки']);
   assert.ok(hasClass(icon(items[0]), 'ico') || icon(items[0]).attrs.class?.includes('ico'));
   assert.equal(icon(items[0]).attrs['aria-hidden'], 'true');
-  assert.equal(items[0].find((n) => hasClass(n, 'nav-lbl')).textContent, 'Подключение');
+  assert.equal(items[0].find((n) => hasClass(n, 'nav-lbl')).textContent, 'Настройки');
   // остальные доступные пункты — ссылки без aria-current и без акцентной заливки
   for (const [index, label, href] of [[1, 'Импорт', '#import'], [2, 'Операции', '#operations']]) {
     const link = items[index].find((n) => n.tagName === 'a');

@@ -58,7 +58,7 @@ test('после входа — каркас: боковая навигация,
   assert.ok(byTag(root, 'nav'));
   // навигация по макету: ровно «Подключение», «Импорт», «Операции»; пока таблица не проверена, Импорт и Операции закрыты
   const items = byTag(root, 'nav').find((n) => n.tagName === 'ul').children;
-  assert.deepEqual(items.map((li) => textOf(li)).map((text) => text.split(' — ')[0].trim()), ['Подключение', 'Импорт', 'Операции']);
+  assert.deepEqual(items.map((li) => textOf(li)).map((text) => text.split(' — ')[0].trim()), ['Настройки', 'Импорт', 'Операции']);
   assert.equal(byClass(root, 'nav-import').attrs['aria-current'], 'page');
   assert.equal(byClass(root, 'nav-future'), null);
   assert.equal(byClass(root, 'status-ok').attrs['aria-label'], 'Google: подключён');

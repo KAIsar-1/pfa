@@ -423,3 +423,7 @@ nav li.nav-off .nav-ico{width:14px;height:14px;padding:5px}
 .sheet-field input { font: inherit; font-size: 14px; padding: 10px 12px; border: 1px solid var(--line, #d0d5dd); border-radius: 10px; background: transparent; color: inherit; min-width: 0; }
 .sheet-field input:focus { outline: 2px solid var(--accent, #0f766e); outline-offset: 1px; }
 .field-error { color: var(--bad, #b42318); margin: 4px 0 0; font-size: 13px; }
+
+/* W35: строка «Таблица» в «Настройках» скрыта, пока таблица не готова */
+.kv[hidden] { display: none; }
+.settings-exit { margin-top: 16px; }

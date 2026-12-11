@@ -151,7 +151,7 @@ test('nextTableReady: «готово» запоминается; сбой пов
 test('навигация: ровно «Подключение», «Импорт», «Операции»; ни «Главная», ни «Банки», ни «Аналитика», ни v1.1', async () => {
   const ctx = start();
   await settle();
-  assert.deepEqual(ctx.labels(), ['Подключение', 'Импорт', 'Операции']);
+  assert.deepEqual(ctx.labels(), ['Настройки', 'Импорт', 'Операции']);
   const nav = textOf(ctx.root.find((n) => n.tagName === 'nav'));
   for (const forbidden of ['Главная', 'Банки', 'Аналитика', 'v1.1', 'следующих версиях']) assert.ok(!nav.includes(forbidden), forbidden);
   assert.equal(byClass(ctx.root, 'nav-future'), null);
@@ -169,8 +169,8 @@ test('пока таблица не проверена: «Импорт» и «О�
     assert.match(item.attrs.title, /Станет доступно, когда таблица подготовлена/);
     assert.match(textOf(item), /станет доступно, когда таблица подготовлена/);
   }
-  assert.equal(ctx.currentLabel(), 'Подключение');
-  assert.equal(ctx.title(), 'Подключение', 'адрес #import без готовой таблицы открывает «Подключение»');
+  assert.equal(ctx.currentLabel(), 'Настройки');
+  assert.equal(ctx.title(), 'Настройки', 'адрес #import без готовой таблицы открывает «Подключение»');
   assert.equal(ctx.sections.imports.length, 0);
   ctx.app.stop();
 });
@@ -180,33 +180,56 @@ for (const [name, result] of [['не подготовлена (пустой «Л
     const ctx = start({ results: [result], hash: '#operations' });
     await settle();
     assert.ok(!ctx.isLink(ctx.items()[1]) && !ctx.isLink(ctx.items()[2]));
-    assert.equal(ctx.title(), 'Подключение');
+    assert.equal(ctx.title(), 'Настройки');
     assert.equal(ctx.sections.imports.length + ctx.sections.operations.length, 0);
     assert.equal(ctx.api.initCalls, 0);
     ctx.app.stop();
   });
 }
 
-test('таблица готова: три ссылки на #connection, #import, #operations; открыто «Подключение», разделы ещё не созданы', async () => {
-  const ctx = start();
+test('таблица готова: три ссылки на #connection, #import, #operations; по адресу #connection открыты «Настройки», разделы ещё не созданы', async () => {
+  const ctx = start({ hash: '#connection' });
   await settle();
   const hrefs = ctx.items().map((li) => li.find((n) => n.tagName === 'a').attrs.href);
   assert.deepEqual(hrefs, ['#connection', '#import', '#operations']);
-  assert.equal(ctx.currentLabel(), 'Подключение');
-  assert.equal(ctx.title(), 'Подключение');
+  assert.equal(ctx.currentLabel(), 'Настройки');
+  assert.equal(ctx.title(), 'Настройки');
   assert.equal(ctx.sections.imports.length + ctx.sections.operations.length, 0, 'разделы создаются при первом открытии');
   ctx.app.stop();
 });
 
-test('U1: над заголовком страницы надзаголовок «ЛИЧНЫЕ ФИНАНСЫ / V1.0» из макета; h1 по-прежнему название раздела', async () => {
+test('W35: без адреса раздела после готовой таблицы сразу открывается «Импорт»; #settings ведёт в «Настройки»', async () => {
   const ctx = start();
+  assert.equal(ctx.title(), 'Настройки', 'пока таблица проверяется — «Настройки»');
+  await settle();
+  assert.equal(ctx.title(), 'Импорт');
+  assert.equal(ctx.sections.imports.length, 1);
+  ctx.win.go('#settings');
+  assert.equal(ctx.title(), 'Настройки');
+  assert.equal(sectionFromHash('#settings'), 'connection');
+  ctx.app.stop();
+});
+
+test('W35: в «Настройках» — ссылка на таблицу (только при готовой таблице) и кнопка выхода с подтверждением', async () => {
+  const ctx = start({ hash: '#connection' });
+  await settle();
+  const card = ctx.root.find((n) => n.tagName === 'section' && textOf(n).includes('Вход в Google'));
+  const button = card.find((n) => n.tagName === 'button' && textOf(n) === 'Выйти из аккаунта Google');
+  assert.ok(button, 'кнопка выхода в «Настройках»');
+  button.click();
+  assert.match(textOf(ctx.root), /Вход будет удалён с этого устройства/);
+  ctx.app.stop();
+});
+
+test('U1: над заголовком страницы надзаголовок «ЛИЧНЫЕ ФИНАНСЫ / V1.0» из макета; h1 по-прежнему название раздела', async () => {
+  const ctx = start({ hash: '#connection' });
   await settle();
   const head = byClass(ctx.root, 'page-head');
   assert.equal(head.children.length, 2);
   assert.ok(hasClass(head.children[0], 'eyebrow'));
   assert.equal(textOf(head.children[0]), 'ЛИЧНЫЕ ФИНАНСЫ / V1.0');
   assert.equal(head.children[1].tagName, 'h1');
-  assert.equal(ctx.title(), 'Подключение');
+  assert.equal(ctx.title(), 'Настройки');
   ctx.win.go('#import');
   assert.equal(ctx.title(), 'Импорт');
   assert.equal(textOf(head.children[0]), 'ЛИЧНЫЕ ФИНАНСЫ / V1.0');
@@ -282,18 +305,18 @@ test('возврат в «Подключение» и неизвестный а�
   await settle();
   ctx.win.go('#import');
   ctx.win.go('#connection');
-  assert.equal(ctx.title(), 'Подключение');
+  assert.equal(ctx.title(), 'Настройки');
   assert.equal(ctx.slots().card.hidden, false);
   ctx.win.go('#import');
   ctx.win.go('#banks');
-  assert.equal(ctx.title(), 'Подключение');
+  assert.equal(ctx.title(), 'Настройки');
   assert.equal(ctx.sections.imports[0].destroyed, 0, 'уход из раздела не уничтожает его');
   ctx.app.stop();
 });
 
 test('адрес #operations, открытый до проверки таблицы, срабатывает, когда таблица становится готова', async () => {
   const ctx = start({ hash: '#operations' });
-  assert.equal(ctx.title(), 'Подключение');
+  assert.equal(ctx.title(), 'Настройки');
   assert.equal(ctx.sections.operations.length, 0);
   await settle();
   assert.equal(ctx.title(), 'Операции');
@@ -312,7 +335,7 @@ test('таблица признана недоступной при повтор
   await settle();
   assert.equal(ctx.sections.imports[0].destroyed, 1);
   assert.ok(!ctx.isLink(ctx.items()[1]) && !ctx.isLink(ctx.items()[2]));
-  assert.equal(ctx.title(), 'Подключение');
+  assert.equal(ctx.title(), 'Настройки');
   assert.equal(ctx.win.location.hash, '#import', 'адрес не переписывается');
   ctx.press('Проверить снова');
   await settle();
@@ -331,7 +354,7 @@ for (const [code, keeps] of [['NETWORK_TIMEOUT_OR_ERROR', true], ['HTTP_ERROR', 
     await settle();
     assert.equal(ctx.sections.imports[0].destroyed, keeps ? 0 : 1);
     assert.equal(ctx.isLink(ctx.items()[1]), keeps);
-    assert.equal(ctx.title(), keeps ? 'Импорт' : 'Подключение');
+    assert.equal(ctx.title(), keeps ? 'Импорт' : 'Настройки');
     ctx.app.stop();
   });
 }
