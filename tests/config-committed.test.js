@@ -23,6 +23,7 @@ test('закоммиченный js/config.js: CLIENT_ID и адрес сайт�
 
 test('закоммиченный js/config.js: нет похожих на секреты значений', { skip }, () => {
   assert.doesNotMatch(shown.stdout, /CLIENT_SECRET|GOCSPX-|AIza[0-9A-Za-z_-]{20,}|ya29\.|refresh_token/i);
-  const ids = shown.stdout.match(/[A-Za-z0-9_-]{40,}/g) ?? [];
+  const withoutClientId = shown.stdout.replace(value('CLIENT_ID') ?? '', '');
+  const ids = withoutClientId.match(/[A-Za-z0-9_-]{40,}/g) ?? [];
   assert.deepEqual(ids, [], 'длинных идентификаторов (вроде ID таблицы) в файле нет');
 });
