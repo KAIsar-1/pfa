@@ -367,6 +367,24 @@ export function createSheetsApi({
   // the single Processing -> final-status transition without changing the
   // generic optimistic-update contract used by other sheets.
   async function updateImportLogStatus(importId, changes) {
+    return transitionImportLog(importId, changes, {
+      from: ['Processing'],
+      to: ['Completed', 'CompletedWithWarnings', 'Superseded'],
+      invalidStatusMessage: 'Итоговый ImportStatus должен быть Completed, CompletedWithWarnings или Superseded.',
+    });
+  }
+
+  // QUEUE-13 (W28): a finished import is cancelled: Completed / CompletedWithWarnings -> Cancelled.
+  // Its operations are archived before this step (archiveImportTransactions); nothing is deleted.
+  async function cancelImportLog(importId, { warnings = '' } = {}) {
+    return transitionImportLog(importId, { ImportStatus: 'Cancelled', Warnings: warnings }, {
+      from: ['Completed', 'CompletedWithWarnings'],
+      to: ['Cancelled'],
+      invalidStatusMessage: 'Недопустимый статус отмены.',
+    });
+  }
+
+  async function transitionImportLog(importId, changes, { from, to, invalidStatusMessage }) {
     if (typeof importId !== 'string' || !importId.trim()) {
       throw new SheetsApiError('INVALID_KEY', 'Требуется ImportID для обновления ImportLog.');
     }
@@ -377,8 +395,8 @@ export function createSheetsApi({
     const unknown = Object.keys(changes).filter((key) => !allowed.has(key));
     if (unknown.length) throw new SheetsApiError('INVALID_IMPORT_LOG_FIELDS', 'Разрешено обновлять только статус и итоговые поля ImportLog.');
     // W21: Superseded marks an empty W4 loser row of the same file; it is set by the winner only.
-    if (!['Completed', 'CompletedWithWarnings', 'Superseded'].includes(changes.ImportStatus)) {
-      throw new SheetsApiError('INVALID_IMPORT_STATUS', 'Итоговый ImportStatus должен быть Completed, CompletedWithWarnings или Superseded.');
+    if (!to.includes(changes.ImportStatus)) {
+      throw new SheetsApiError('INVALID_IMPORT_STATUS', invalidStatusMessage);
     }
     for (const field of ['ImportedCount', 'DuplicateCount', 'ErrorCount', 'WarningCount']) {
       if (Object.hasOwn(changes, field) && (!Number.isSafeInteger(changes[field]) || changes[field] < 0)) {
@@ -395,8 +413,8 @@ export function createSheetsApi({
         throw new SheetsApiError(matches.length ? 'DUPLICATE_KEY' : 'ROW_NOT_FOUND', 'ImportID должен встречаться в ImportLog ровно один раз.');
       }
       const initialMatch = matches[0];
-      if (initialMatch.values.ImportStatus !== 'Processing') {
-        throw new SheetsApiError('IMPORT_STATUS_CONFLICT', 'ImportLog можно завершить только из состояния Processing.');
+      if (!from.includes(initialMatch.values.ImportStatus)) {
+        throw new SheetsApiError('IMPORT_STATUS_CONFLICT', `ImportLog можно изменить только из состояния ${from.join(' или ')}.`);
       }
 
       // Re-read immediately before PUT and resolve the row again by ImportID.
@@ -410,8 +428,8 @@ export function createSheetsApi({
       if (current.rowNumber !== initialMatch.rowNumber) {
         throw new SheetsApiError('IMPORT_LOG_ROW_MOVED_CONFLICT', 'Строка ImportLog сместилась после чтения. Запись по прежнему номеру строки запрещена.');
       }
-      if (current.values.ImportStatus !== 'Processing') {
-        throw new SheetsApiError('IMPORT_STATUS_CONFLICT', 'ImportLog изменился перед завершением; ожидается Processing.');
+      if (!from.includes(current.values.ImportStatus)) {
+        throw new SheetsApiError('IMPORT_STATUS_CONFLICT', `ImportLog изменился перед записью; ожидается ${from.join(' или ')}.`);
       }
       const nextRaw = { ...current.rawValues };
       for (const [key, value] of Object.entries(changes)) nextRaw[key] = value;
@@ -609,5 +627,69 @@ export function createSheetsApi({
     return { status: 'READY', changed: true, inspection: verified };
   }
 
-  return Object.freeze({ readSheet, appendRowsBatch, updateRowOptimistic, updateImportLogStatus, updateDuplicateDecision, inspectSpreadsheet, initializeSheets, schemas: SHEET_SCHEMAS, sheetOrder: SHEET_ORDER });
+  // QUEUE-13 (W28): cancel of an import. Its operations with Status Confirmed become Archived in one
+  // values.batchUpdate (RAW) of two cells per row: Status and UpdatedAt. Rows are found by ImportID, checked
+  // again right before the write (same row number, same TransactionID, still Confirmed) and verified after.
+  // Only Confirmed rows of this ImportID change, so a retry after a failure re-reads and finishes the rest.
+  // Known window (as W16): rows inserted or deleted by hand between the check and the write.
+  async function archiveImportTransactions(importId, { changedAt } = {}) {
+    if (typeof importId !== 'string' || !importId.trim()) throw new SheetsApiError('INVALID_KEY', 'Требуется ImportID.');
+    if (typeof changedAt !== 'string' || !changedAt) throw new SheetsApiError('INVALID_CHANGES', 'Требуется время изменения.');
+    const headers = SHEET_SCHEMAS.Transactions;
+    const statusColumn = columnName(headers.indexOf('Status'));
+    const updatedColumn = columnName(headers.indexOf('UpdatedAt'));
+    const idOf = (row) => String(row.values.TransactionID ?? '');
+    const targetsOf = (sheet) => sheet.rows.filter(({ values }) => String(values.ImportID ?? '') === importId && values.Status === 'Confirmed');
+    const execute = async () => {
+      const before = await readSheet('Transactions');
+      const targets = targetsOf(before);
+      if (targets.length === 0) return { ok: true, archivedCount: 0, recoveredAfterUnknownResult: false };
+      if (targets.some(({ values }) => String(values.TransferID ?? '').trim())) {
+        throw new SheetsApiError('TRANSFER_LINKED', 'Операция импорта связана с переводом. Отмена остановлена.');
+      }
+      const ids = targets.map(idOf);
+      if (ids.some((id) => !id) || new Set(ids).size !== ids.length || before.rows.filter((row) => ids.includes(idOf(row))).length !== ids.length) {
+        throw new SheetsApiError('DUPLICATE_KEY', 'TransactionID операций импорта пуст или не уникален. Отмена остановлена.');
+      }
+      const preflight = await readSheet('Transactions');
+      const byRow = new Map(preflight.rows.map((row) => [row.rowNumber, row]));
+      for (const target of targets) {
+        const now = byRow.get(target.rowNumber);
+        if (!now || idOf(now) !== idOf(target) || now.values.Status !== 'Confirmed') {
+          throw new SheetsApiError('ROW_MOVED_CONFLICT', 'Строки Transactions изменились во время отмены. Обновите список и повторите.');
+        }
+      }
+      const data = targets.flatMap(({ rowNumber }) => [
+        { range: `'Transactions'!${statusColumn}${rowNumber}`, majorDimension: 'ROWS', values: [['Archived']] },
+        { range: `'Transactions'!${updatedColumn}${rowNumber}`, majorDimension: 'ROWS', values: [[changedAt]] },
+      ]);
+      let unknownWriteResult = false;
+      try {
+        await request(`${root}/values:batchUpdate`, { method: 'POST', readOnly: false, body: { valueInputOption: 'RAW', data } });
+      } catch (error) {
+        if (!isUnknownWrite(error)) throw error;
+        unknownWriteResult = true;
+      }
+      let after;
+      try {
+        after = await readSheet('Transactions');
+      } catch {
+        throw new SheetsApiError('ARCHIVE_VERIFICATION_UNKNOWN', 'Не удалось проверить пометку операций. Обновите список и повторите отмену.');
+      }
+      const afterByRow = new Map(after.rows.map((row) => [row.rowNumber, row]));
+      const verified = targets.every((target) => {
+        const row = afterByRow.get(target.rowNumber);
+        return row && idOf(row) === idOf(target) && row.values.Status === 'Archived';
+      });
+      if (!verified) {
+        throw new SheetsApiError('ARCHIVE_POST_WRITE_CONFLICT', 'Контрольное чтение после пометки операций выявило расхождение. Проверьте лист Transactions.');
+      }
+      return { ok: true, archivedCount: targets.length, recoveredAfterUnknownResult: unknownWriteResult };
+    };
+    const result = writeQueue.then(execute, execute);
+    writeQueue = result.then(() => undefined, () => undefined);
+    return result;
+  }
+
+  return Object.freeze({ readSheet, appendRowsBatch, updateRowOptimistic, updateImportLogStatus, cancelImportLog, archiveImportTransactions, updateDuplicateDecision, inspectSpreadsheet, initializeSheets, schemas: SHEET_SCHEMAS, sheetOrder: SHEET_ORDER });
 }

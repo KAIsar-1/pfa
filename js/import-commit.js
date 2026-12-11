@@ -414,7 +414,8 @@ async function commitImportUnlocked({ sheetsApi, preview, fileInfo = {}, now = n
     const priorLogs = await sheetsApi.readSheet('ImportLog');
     // W21: a Superseded row is an empty loser that is finished for good. It takes no part in choosing the
     // import of a file: otherwise, once the winner's row is deleted by hand, it would block a new import.
-    const isSameFile = ({ values }) => values.Bank === identity.bank && values.AccountID === identity.accountId && values.FileHash === identity.fileHash && values.ImportStatus !== 'Superseded';
+    // QUEUE-13 (W30): a Cancelled import is finished too, and the same file may be imported again after it.
+    const isSameFile = ({ values }) => values.Bank === identity.bank && values.AccountID === identity.accountId && values.FileHash === identity.fileHash && !['Superseded', 'Cancelled'].includes(values.ImportStatus);
     const sameFile = priorLogs.rows.filter(isSameFile);
     // W4: several rows for one file are left by two tabs (or attempts) that registered at once.
     // The row with the smallest rowNumber is the import; the others are allowed only as empty
@@ -511,7 +512,9 @@ async function commitImportUnlocked({ sheetsApi, preview, fileInfo = {}, now = n
     const stableNow = new Date(state.createdAt);
 
     if (!state.externalDuplicates) {
-      const duplicateCandidates = findDuplicates(prepared.drafts, existing.filter((tx) => tx.importId !== prepared.importId), { importId: prepared.importId, idFactory: newId });
+      // QUEUE-13 (W30): an Archived operation (cancelled import, or excluded as a duplicate) is not in the
+      // books, so a new operation is never skipped because of it.
+      const duplicateCandidates = findDuplicates(prepared.drafts, existing.filter((tx) => tx.importId !== prepared.importId && tx.status !== 'Archived'), { importId: prepared.importId, idFactory: newId });
       const chosen = chooseExternalDuplicates({ ...prepared, duplicates: duplicateCandidates, userDuplicateDecisions }, existing);
       // externalDuplicates: excluded from writing. possibleDuplicates: written, logged as Pending.
       state.externalDuplicates = chosen.excluded;

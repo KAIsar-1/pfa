@@ -68,14 +68,21 @@ async function finishedImports(sheetsApi) {
   return new Set(log.rows.filter(({ values }) => FINISHED.has(values.ImportStatus)).map(({ values }) => text(values.ImportID)));
 }
 
+// QUEUE-13: a pair whose existing operation belongs to a cancelled import is moot: that operation is Archived.
+async function cancelledImports(sheetsApi) {
+  const log = await sheetsApi.readSheet('ImportLog');
+  return new Set(log.rows.filter(({ values }) => values.ImportStatus === 'Cancelled').map(({ values }) => text(values.ImportID)));
+}
+
 export async function loadPossibleDuplicates(sheetsApi) {
   const duplicates = await sheetsApi.readSheet('ImportDuplicates');
   const transactions = await sheetsApi.readSheet('Transactions');
   const finished = await finishedImports(sheetsApi);
+  const cancelled = await cancelledImports(sheetsApi);
   const txById = byTransactionId(transactions);
   const pick = (id) => { const found = txById.get(text(id)); return found && found !== 'DUPLICATE_KEY' ? found : null; };
   return duplicates.rows
-    .filter(({ values }) => values.MatchMethod === POSSIBLE_MATCH_METHOD && values.Decision === 'Pending' && finished.has(text(values.ImportID)))
+    .filter(({ values }) => values.MatchMethod === POSSIBLE_MATCH_METHOD && values.Decision === 'Pending' && finished.has(text(values.ImportID)) && !cancelled.has(text(values.ExistingImportID)))
     .map(({ values }) => ({
       duplicateCheckId: text(values.DuplicateCheckID),
       importId: text(values.ImportID),
@@ -191,6 +198,9 @@ async function resolveUnlocked({ sheetsApi, duplicateCheckId, decision, now = ne
     }
     if (!(await finishedImports(sheetsApi)).has(text(pair.ImportID))) {
       throw new DuplicateReviewError('IMPORT_NOT_FINISHED', 'Импорт этой пары ещё не завершён. Завершите его повторной загрузкой файла.');
+    }
+    if ((await cancelledImports(sheetsApi)).has(text(pair.ExistingImportID))) {
+      throw new DuplicateReviewError('EXISTING_CANCELLED', 'Импорт второй операции этой пары отменён: решение больше не нужно. Обновите список.');
     }
     let archived = false;
     if (decision === 'NotDuplicate') await assertNotArchived(sheetsApi, text(pair.DraftID));

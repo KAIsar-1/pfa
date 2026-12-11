@@ -1635,3 +1635,36 @@ test('W21: строка победителя удалена вручную, ос
   assert.equal(api.data.Transactions.length, 1);
   assert.equal(api.data.ImportLog[0].ImportStatus, 'Superseded', 'старую пометку не трогаем');
 });
+
+// QUEUE-13 (W30): after a cancel (ImportLog Cancelled, operations Archived) the file can be imported again.
+function cancelInMemory(api, importId) {
+  for (const log of api.data.ImportLog.filter((row) => row.ImportID === importId)) log.ImportStatus = 'Cancelled';
+  for (const tx of api.data.Transactions.filter((row) => row.ImportID === importId)) tx.Status = 'Archived';
+}
+
+test('W30: тот же файл после отмены импортируется заново как новый импорт', async () => {
+  const api = memorySheets();
+  const first = await preview([row(), row({ description: 'Кафе' })], 'imp-cancelled');
+  await commitImport({ sheetsApi: api, preview: first, fileInfo, now: new Date('2026-12-09T10:00:00Z') });
+  cancelInMemory(api, 'imp-cancelled');
+  const again = await preview([row(), row({ description: 'Кафе' })], 'imp-again');
+  const result = await commitImport({ sheetsApi: api, preview: again, fileInfo, now: new Date('2026-12-09T11:00:00Z') });
+  assert.equal(result.alreadyCompleted, undefined);
+  assert.equal(result.importId, 'imp-again');
+  assert.equal(result.importedCount, 2);
+  assert.equal(result.duplicateCount, 0);
+  assert.equal(api.data.ImportLog.find((log) => log.ImportID === 'imp-again').ImportStatus, 'Completed');
+  assert.equal(api.data.Transactions.filter((tx) => tx.ImportID === 'imp-again' && tx.Status === 'Confirmed').length, 2);
+  assert.equal(api.data.ImportDuplicates.length, 0);
+});
+
+test('W30: операции отменённого импорта не делают новые операции дублями (пересекающийся файл)', async () => {
+  const api = memorySheets();
+  const first = await preview([row(), row({ description: 'Кафе' })], 'imp-old');
+  await commitImport({ sheetsApi: api, preview: first, fileInfo, now: new Date('2026-12-09T10:00:00Z') });
+  cancelInMemory(api, 'imp-old');
+  const overlap = await preview([row(), row({ description: 'Кафе' }), row({ description: 'Аптека' })], 'imp-overlap');
+  const result = await commitImport({ sheetsApi: api, preview: overlap, fileInfo: { ...fileInfo, hash: 'c'.repeat(64) }, now: new Date('2026-12-09T11:00:00Z') });
+  assert.equal(result.importedCount, 3);
+  assert.equal(result.duplicateCount, 0);
+});

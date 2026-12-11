@@ -100,7 +100,18 @@ export function createFakeSheets({ titles = ['Лист1'], grids = {}, title = '
     }
     if (kind === 'headers') {
       const body = JSON.parse(init.body);
-      for (const item of body.data) sheetByTitle(item.range.match(/^'(.+)'!/)[1]).grid[0] = item.values[0];
+      // values.batchUpdate: each range is written from its top-left cell (header rows, QUEUE-13 cell writes).
+      for (const item of body.data) {
+        const [, name, letters, rowText] = item.range.match(/^'(.+)'!([A-Z]+)(\d+)/);
+        const sheet = sheetByTitle(name);
+        const startColumn = [...letters].reduce((n, ch) => n * 26 + ch.charCodeAt(0) - 64, 0) - 1;
+        item.values.forEach((values, offset) => {
+          const rowIndex = Number(rowText) - 1 + offset;
+          while (sheet.grid.length <= rowIndex) sheet.grid.push([]);
+          const row = sheet.grid[rowIndex];
+          values.forEach((value, column) => { while (row.length < startColumn + column) row.push(''); row[startColumn + column] = value; });
+        });
+      }
       return jsonResponse({ totalUpdatedSheets: body.data.length });
     }
     if (kind === 'valuesGet') return jsonResponse({ values: asReturned(sheetByTitle(decodeSheet(u))?.grid) });
