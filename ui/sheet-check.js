@@ -9,7 +9,7 @@
 //  - подтверждение не переживает смену сессии, отмену, выход, ошибку: после них всё начинается с чтения;
 //  - ошибки показываются своими текстами; текст ответа сервера и токен в интерфейс не попадают.
 import { createSheetsApi, SHEET_ORDER, SHEET_SCHEMAS } from '../js/sheets-api.js';
-import { resolveConfig, parseSpreadsheetInput, storeSpreadsheetId, readStoredSpreadsheetId, clearStoredSpreadsheetId } from '../js/spreadsheet-setting.js';
+import { resolveConfig, parseSpreadsheetInput, storeSpreadsheetId, readStoredSpreadsheetId, clearStoredSpreadsheetId, markTableCreated, takeTableCreatedNotice } from '../js/spreadsheet-setting.js';
 import { createIcon } from './icons.js';
 
 export const ACTION = Object.freeze({
@@ -40,6 +40,9 @@ const TEXTS = {
   choose: { tone: 'wn', tag: 'Таблица', icon: 'table', title: 'Подключите Google Таблицу', text: 'Вставьте ссылку на свою Google Таблицу из адресной строки браузера. Ссылка хранится только в этом браузере: на сайт и в код приложения она не попадает. На другом устройстве её нужно вставить ещё раз.' },
   chooseDrive: { tone: 'wn', tag: 'Таблица', icon: 'table', title: 'Подключите Google Таблицу', text: 'Вставьте ссылку на свою Google Таблицу из адресной строки браузера. Она запомнится в вашем аккаунте Google (в скрытой папке приложения на Диске) и в этом браузере, на других устройствах вставлять её не нужно. На сайт и в код приложения ссылка не попадает.' },
   syncing: { tag: 'Настройки', icon: 'clock', title: 'Ищем вашу таблицу', text: 'Читаем настройки приложения в вашем Google Диске. Таблица при этом не изменяется.' },
+  creating: { tag: 'Новая таблица', icon: 'clock', title: 'Создаём вашу таблицу', text: 'Таблицы для этого аккаунта ещё нет. Создаём «PFA — личные финансы» в вашем Google Диске и готовим листы. Не закрывайте страницу.' },
+  created: { tone: 'ok', tag: 'Таблица создана', icon: 'check', title: 'Создана новая таблица', text: 'В вашем Google Диске создана таблица «PFA — личные финансы», листы подготовлены. Если у вас уже есть таблица с данными, выберите её через «Сменить таблицу».' },
+  createFailed: { tone: 'err', tag: 'Таблица не создана', icon: 'server', title: 'Не удалось создать таблицу', text: 'Связь с Google прервалась, таблица не создана. Повторите или вставьте ссылку на свою таблицу через «Сменить таблицу».' },
   conflict: { tone: 'wn', tag: 'Две таблицы', icon: 'table', title: 'В аккаунте сохранена другая таблица', text: 'В вашем аккаунте Google запомнена одна таблица, а в этом браузере — другая. Какую использовать? Выбранная запомнится в аккаунте; вторая таблица не меняется.' },
 };
 // W33: пояснение к карточке, если настройки с Диска не загружены или доступ к Диску не выдан.
@@ -162,7 +165,7 @@ function rowsFor(state) {
   const make = (table, structure) => ({ table, structure, checked });
   switch (state.phase) {
     case 'checking': case 'syncing': return make(ROW_VALUES.tableChecking, ROW_VALUES.structureNone);
-    case 'conflict': return make(ROW_VALUES.tableNotChosen, ROW_VALUES.structureNone);
+    case 'conflict': case 'creating': case 'create-failed': return make(ROW_VALUES.tableNotChosen, ROW_VALUES.structureNone);
     case 'choose': return state.cancellable ? rowsFor(state.previous ?? { phase: 'idle' }) : make(ROW_VALUES.tableNotChosen, ROW_VALUES.structureNone);
     case 'ready': return make(ROW_VALUES.tableOk, ROW_VALUES.structureReady);
     case 'not-prepared': case 'confirm': case 'initializing': return make(ROW_VALUES.tableOk, ROW_VALUES.structureNeedsInit);
@@ -188,12 +191,16 @@ export function buildSheetView(state = { phase: 'idle' }) {
       return { rows, card: make(TEXTS.checking, []) };
     case 'syncing':
       return { rows, card: make(TEXTS.syncing, []) };
+    case 'creating':
+      return { rows, card: make(TEXTS.creating, []) };
+    case 'create-failed':
+      return { rows, card: make(TEXTS.createFailed, [button('Повторить', ACTION.CHECK, 'primary'), button('Указать свою таблицу', ACTION.CHOOSE)]) };
     case 'conflict': {
       const card = make(TEXTS.conflict, [button('Таблица из аккаунта', ACTION.USE_DRIVE, 'primary', Boolean(state.saving)), button('Таблица этого браузера', ACTION.USE_LOCAL, 'secondary', Boolean(state.saving))]);
       return { rows, card: { ...card, form: state.problem ? { hidden: true, error: CHOOSE_ERRORS[state.problem] ?? '' } : null } };
     }
     case 'ready': {
-      const card = state.initialized ? TEXTS.initialized : TEXTS.ready;
+      const card = state.created ? TEXTS.created : state.initialized ? TEXTS.initialized : TEXTS.ready;
       return { rows, card: make(card, [CHECK_AGAIN, CHANGE_SHEET], [], `${card.text}${note}`) };
     }
     case 'choose': {
@@ -262,6 +269,7 @@ export function createSheetCheck({
   auth, config = resolveConfig(), createApi = defaultCreateApi, now = () => new Date(), onChange = () => {}, applicationVersion = '',
   onSpreadsheetSaved = defaultOnSpreadsheetSaved, onSpreadsheetForgotten = defaultOnSpreadsheetForgotten, isBusy = () => false,
   hasStoredSpreadsheet = () => readStoredSpreadsheetId() !== null, tableSync = null,
+  rememberCreated = markTableCreated, takeCreatedNotice = takeTableCreatedNotice,
 } = {}) {
   if (!auth || typeof auth.getState !== 'function' || typeof auth.subscribe !== 'function') throw new TypeError('auth с getState() и subscribe() обязателен');
   let state = Object.freeze({ phase: 'idle', checkedAt: null });
@@ -289,7 +297,7 @@ export function createSheetCheck({
   }
 
   async function check() {
-    if (state.phase === 'checking' || state.phase === 'initializing' || state.phase === 'syncing') return;
+    if (state.phase === 'checking' || state.phase === 'initializing' || state.phase === 'syncing' || state.phase === 'creating') return;
     if (!signedIn()) { reset(); return; }
     const run = ++generation;
     let client;
@@ -306,6 +314,7 @@ export function createSheetCheck({
         return;
       }
       if (result?.action === 'conflict') { set({ phase: 'conflict', driveId: result.driveId, localId: result.localId }); return; }
+      if (result?.action === 'none' && typeof tableSync.createTable === 'function') { await createNewTable(run); return; }
     }
     if (typeof config?.SPREADSHEET_ID !== 'string' || !config.SPREADSHEET_ID.trim()) { set({ phase: 'choose', cancellable: false, driveOn: driveOn() }); return; } // таблица на этом устройстве не выбрана
     try { client = getApi(); } catch { set({ phase: 'error', error: { kind: 'temporary', afterWrite: false } }); return; }
@@ -314,11 +323,36 @@ export function createSheetCheck({
       const inspection = await client.inspectSpreadsheet();
       if (run !== generation) return;
       checkedAt = now();
-      applyInspection(inspection);
+      const created = takeCreatedNotice(config.SPREADSHEET_ID) === true;
+      applyInspection(inspection, created ? { created: true } : {});
     } catch (error) {
       if (run !== generation) return;
       set({ phase: 'error', error: describeError(error) });
     }
+  }
+
+  /** W34: Диск прочитан, таблицы нет ни там, ни в браузере — создать новую со всеми листами. */
+  async function createNewTable(run) {
+    set({ phase: 'creating' });
+    let result;
+    try {
+      result = await tableSync.createTable({ applicationVersion });
+    } catch (error) {
+      if (run !== generation) return;
+      if (error?.stage === 'init' && error.spreadsheetId) {
+        // Таблица есть (и, скорее всего, записана на Диск): работаем с ней, подготовку листов можно повторить.
+        if (!onSpreadsheetSaved(error.spreadsheetId)) set({ phase: 'choose', cancellable: false, driveOn: driveOn(), problem: 'storage' });
+        return;
+      }
+      synced = false; // «Повторить» заново прочитает Диск: вдруг таблица всё-таки появилась
+      set({ phase: 'create-failed' });
+      return;
+    }
+    if (run !== generation) return;
+    const id = result?.action === 'created' ? result.id : result?.action === 'adopt' ? result.id : null;
+    if (!id) { synced = false; set({ phase: 'idle' }); await check(); return; }
+    if (result.action === 'created') rememberCreated(id);
+    if (!onSpreadsheetSaved(id)) set({ phase: 'choose', cancellable: false, driveOn: driveOn(), problem: 'storage' });
   }
 
   /** Первый клик: показать план. Таблица не меняется. */
@@ -355,7 +389,7 @@ export function createSheetCheck({
 
   /** «Сменить таблицу»: показать поле для ссылки. Таблица не меняется. */
   function chooseSpreadsheet() {
-    if (!['ready', 'error', 'mismatch', 'not-prepared'].includes(state.phase)) return false;
+    if (!['ready', 'error', 'mismatch', 'not-prepared', 'create-failed'].includes(state.phase)) return false;
     set({ phase: 'choose', cancellable: true, previous: state, stored: Boolean(hasStoredSpreadsheet()), driveOn: driveOn() });
     return true;
   }

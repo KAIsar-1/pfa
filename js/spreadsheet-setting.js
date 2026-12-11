@@ -63,6 +63,24 @@ export function clearStoredSpreadsheetId(storage = defaultStorage()) {
   }
 }
 
+// W34: одноразовая отметка «таблица только что создана» — чтобы после перезагрузки показать сообщение.
+export const CREATED_KEY = 'pfa.tableCreated';
+
+export function markTableCreated(id, storage = defaultStorage()) {
+  try { storage.setItem(CREATED_KEY, id); return true; } catch { return false; }
+}
+
+/** Прочитать и сразу убрать отметку. true, если отметка была для этой таблицы. */
+export function takeTableCreatedNotice(id, storage = defaultStorage()) {
+  try {
+    const value = storage?.getItem(CREATED_KEY) ?? null;
+    if (value !== null) storage.removeItem(CREATED_KEY);
+    return value !== null && value === id;
+  } catch {
+    return false;
+  }
+}
+
 /** ID для работы: сохранённый на устройстве, иначе из локального config.js (если не заглушка), иначе ''. */
 export function resolveSpreadsheetId({ storage = defaultStorage(), config = CONFIG } = {}) {
   const stored = readStoredSpreadsheetId(storage);

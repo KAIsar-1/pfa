@@ -10,8 +10,27 @@
 //                                               ничего не создаём и не переносим.
 // note: 'drive-off' (разрешение на Диск не выдано) | 'drive-error' (Диск не прочитан или не записан).
 import { createDriveSettings } from './drive-settings.js';
+import { createSheetsApi } from './sheets-api.js';
 
-export function createTableSync({ auth, getAccessToken, fetchImpl, origin, readLocal, now = () => new Date() } = {}) {
+export const SHEETS_CREATE_URL = 'https://sheets.googleapis.com/v4/spreadsheets';
+export const NEW_TABLE_TITLE = 'PFA — личные финансы';
+export const CREATE_LOCK_NAME = 'pfa-create-table';
+
+/** Ошибка создания таблицы. stage: 'create' (таблицы нет) | 'init' (таблица есть, листы не подготовлены). */
+export class TableCreateError extends Error {
+  constructor(stage, message, { spreadsheetId = null, driveSaved = false } = {}) {
+    super(message);
+    this.name = 'TableCreateError';
+    this.stage = stage;
+    this.spreadsheetId = spreadsheetId;
+    this.driveSaved = driveSaved;
+  }
+}
+
+export function createTableSync({
+  auth, getAccessToken, fetchImpl, origin, readLocal, now = () => new Date(),
+  locks = globalThis.navigator?.locks ?? null, createApi = createSheetsApi,
+} = {}) {
   if (!auth || typeof auth.getState !== 'function') throw new TypeError('auth обязателен');
   if (typeof readLocal !== 'function') throw new TypeError('readLocal обязателен');
   let drive = null;
@@ -56,5 +75,55 @@ export function createTableSync({ auth, getAccessToken, fetchImpl, origin, readL
     return { saved: true };
   }
 
-  return Object.freeze({ run, save, isDriveGranted: driveGranted });
+  async function postCreate() {
+    const token = getAccessToken();
+    if (!token) throw new TableCreateError('create', 'Срок входа истёк: таблица не создана.');
+    let response;
+    try {
+      response = await fetchImpl(`${SHEETS_CREATE_URL}?fields=spreadsheetId`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ properties: { title: NEW_TABLE_TITLE } }),
+        cache: 'no-store',
+        referrerPolicy: 'no-referrer',
+      });
+    } catch {
+      // Ответ не получен: таблица могла создаться. Повтор создаст вторую пустую — это лучше, чем потерять данные.
+      throw new TableCreateError('create', 'Нет связи с Google Таблицами: таблица не создана.');
+    }
+    if (!response?.ok) throw new TableCreateError('create', 'Google Таблицы не создали таблицу.');
+    let id = null;
+    try { id = (await response.json())?.spreadsheetId ?? null; } catch { id = null; }
+    if (typeof id !== 'string' || !/^[A-Za-z0-9_-]{25,128}$/.test(id)) throw new TableCreateError('create', 'Google Таблицы вернули неожиданный ответ.');
+    return id;
+  }
+
+  /**
+   * W34: создать новую таблицу со всеми листами — только если Диск прочитан и таблицы нет нигде.
+   * Под блокировкой: вторая вкладка дождётся первой, прочитает Диск заново и возьмёт уже созданную.
+   * Порядок: создать -> записать ID на Диск -> подготовить листы. ID записывается до подготовки,
+   * чтобы сбой подготовки не привёл ко второй таблице.
+   * -> { action: 'created', id, driveSaved } | результат run(), если таблица уже появилась (adopt, local, …)
+   */
+  async function createTable({ applicationVersion = '' } = {}) {
+    const body = async () => {
+      const again = await run();
+      if (again.action !== 'none') return again;
+      const id = await postCreate();
+      let driveSaved = true;
+      try { await getDrive().write(id); } catch { driveSaved = false; }
+      try {
+        const api = createApi({ spreadsheetId: id, getAccessToken, fetchImpl });
+        const result = await api.initializeSheets({ confirmed: true, applicationVersion });
+        if (result?.status !== 'READY') throw new Error('not ready');
+      } catch {
+        throw new TableCreateError('init', 'Таблица создана, но листы подготовлены не полностью.', { spreadsheetId: id, driveSaved });
+      }
+      return { action: 'created', id, driveSaved };
+    };
+    if (typeof locks?.request === 'function') return locks.request(CREATE_LOCK_NAME, { mode: 'exclusive' }, body);
+    return body();
+  }
+
+  return Object.freeze({ run, save, createTable, isDriveGranted: driveGranted });
 }

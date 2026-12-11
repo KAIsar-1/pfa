@@ -42,7 +42,7 @@ export function nextTableReady(previous, state) {
   if (state.phase === 'ready') return true;
   // «Сменить таблицу»: пока новая не сохранена, работает прежняя таблица (W27).
   if (state.phase === 'choose' && state.cancellable) return nextTableReady(previous, state.previous ?? { phase: 'idle' });
-  if (state.phase === 'idle' || state.phase === 'checking' || state.phase === 'syncing' || state.phase === 'conflict') return previous;
+  if (state.phase === 'idle' || state.phase === 'checking' || state.phase === 'syncing' || state.phase === 'conflict' || state.phase === 'creating') return previous;
   if (state.phase === 'error' && SOFT_ERRORS.has(state.error?.kind)) return previous;
   return false;
 }

@@ -238,3 +238,134 @@ test('W33: drive-settings и table-sync не пишут в консоль и н�
     }
   }
 });
+
+// ---------- W34: новая таблица, если её нет нигде ----------
+
+import { SHEETS_CREATE_URL, NEW_TABLE_TITLE, TableCreateError } from '../js/table-sync.js';
+
+/** Drive + создание таблицы: POST spreadsheets отдаёт новый ID. */
+function driveAndSheets({ files = [], createFails = false, driveWriteFails = false } = {}) {
+  const drive = fakeDrive({ files, fail: driveWriteFails ? ({ method }) => (method === 'GET' ? null : { status: 500 }) : null });
+  const creates = [];
+  async function fetchImpl(url, init = {}) {
+    if (url.startsWith(SHEETS_CREATE_URL)) {
+      creates.push(JSON.parse(init.body));
+      if (createFails) throw new TypeError('network');
+      return { ok: true, status: 200, json: async () => ({ spreadsheetId: creates.length === 1 ? ID_A : ID_B }) };
+    }
+    return drive.fetchImpl(url, init);
+  }
+  return { fetchImpl, drive, creates };
+}
+/** Простая блокировка как navigator.locks: задачи идут по очереди. */
+function fakeLocks() {
+  let tail = Promise.resolve();
+  return { request(name, options, fn) { const run = tail.then(() => fn()); tail = run.catch(() => {}); return run; } };
+}
+function creator(server, { initFails = false, locks = fakeLocks(), local = null } = {}) {
+  const inits = [];
+  const createApi = ({ spreadsheetId }) => ({
+    initializeSheets: async (options) => { inits.push([spreadsheetId, options.confirmed]); if (initFails) throw new Error('init'); return { status: 'READY' }; },
+  });
+  const auth = { getState: () => ({ status: 'signed_in', drive: true }) };
+  const sync = createTableSync({ auth, getAccessToken: () => TOKEN, fetchImpl: server.fetchImpl, origin: SITE, readLocal: () => local, locks, createApi });
+  return { sync, inits };
+}
+
+test('W34: таблицы нет нигде -> создаётся «PFA — личные финансы», ID на Диск, затем подготовка листов', async () => {
+  const server = driveAndSheets();
+  const { sync, inits } = creator(server);
+  assert.deepEqual(await sync.createTable({ applicationVersion: '1.1' }), { action: 'created', id: ID_A, driveSaved: true });
+  assert.deepEqual(server.creates, [{ properties: { title: NEW_TABLE_TITLE } }]);
+  assert.equal((await driveFor(server.drive).read()).spreadsheetId, ID_A);
+  assert.deepEqual(inits, [[ID_A, true]]);
+});
+
+test('W34: две вкладки одновременно -> одна таблица; вторая берёт её с Диска', async () => {
+  const server = driveAndSheets();
+  const locks = fakeLocks();
+  const first = creator(server, { locks });
+  const second = creator(server, { locks });
+  const [a, b] = await Promise.all([first.sync.createTable(), second.sync.createTable()]);
+  assert.deepEqual(a, { action: 'created', id: ID_A, driveSaved: true });
+  assert.deepEqual(b, { action: 'adopt', id: ID_A });
+  assert.equal(server.creates.length, 1);
+});
+
+test('W34: таблица появилась до создания (на Диске есть или в браузере есть) -> ничего не создаётся', async () => {
+  const onDrive = driveAndSheets({ files: [{ content: settingsFile({ [SITE]: { spreadsheetId: ID_B } }) }] });
+  assert.deepEqual(await creator(onDrive).sync.createTable(), { action: 'adopt', id: ID_B });
+  assert.equal(onDrive.creates.length, 0);
+  const local = driveAndSheets();
+  assert.deepEqual(await creator(local, { local: ID_B }).sync.createTable(), { action: 'migrated' });
+  assert.equal(local.creates.length, 0);
+});
+
+test('W34: ошибка создания -> stage create, ничего не записано; сбой подготовки -> stage init с ID', async () => {
+  const fails = driveAndSheets({ createFails: true });
+  await assert.rejects(creator(fails).sync.createTable(), (e) => e instanceof TableCreateError && e.stage === 'create' && e.spreadsheetId === null);
+  assert.ok(fails.drive.log.every((c) => c.method === 'GET'));
+  const initFails = driveAndSheets();
+  await assert.rejects(creator(initFails, { initFails: true }).sync.createTable(), (e) => e.stage === 'init' && e.spreadsheetId === ID_A && e.driveSaved === true);
+  assert.equal((await driveFor(initFails.drive).read()).spreadsheetId, ID_A, 'ID записан до подготовки листов');
+  const noDrive = driveAndSheets({ driveWriteFails: true });
+  assert.deepEqual(await creator(noDrive).sync.createTable(), { action: 'created', id: ID_A, driveSaved: false });
+});
+
+test('W34: Диск не прочитан -> создание не начинается', async () => {
+  const down = fakeDrive({ fail: () => ({ status: 503 }) });
+  let posted = false;
+  const fetchImpl = async (url, init) => { if (url.startsWith(SHEETS_CREATE_URL)) posted = true; return down.fetchImpl(url, init); };
+  const auth = { getState: () => ({ status: 'signed_in', drive: true }) };
+  const sync = createTableSync({ auth, getAccessToken: () => TOKEN, fetchImpl, origin: SITE, readLocal: () => null, locks: fakeLocks(), createApi: () => ({}) });
+  assert.equal((await sync.createTable()).action, 'none-unknown');
+  assert.equal(posted, false);
+});
+
+function creatingController({ createTable, result = { action: 'none' } }) {
+  const saved = [];
+  const created = [];
+  const tableSync = { run: async () => result, save: async () => ({ saved: true }), isDriveGranted: () => true, createTable };
+  const controller = createSheetCheck({
+    auth: fakeAuth(), config: { SPREADSHEET_ID: '' }, tableSync, createApi: () => ({}),
+    onSpreadsheetSaved: (id) => { saved.push(id); return true; }, rememberCreated: (id) => created.push(id), takeCreatedNotice: () => false,
+  });
+  return { controller, saved, created };
+}
+
+test('W34: экран — нет таблицы нигде -> «Создаём», затем таблица запоминается с отметкой о создании', async () => {
+  const t = creatingController({ createTable: async () => ({ action: 'created', id: ID_A, driveSaved: true }) });
+  t.controller.start();
+  await settle();
+  assert.deepEqual(t.saved, [ID_A]);
+  assert.deepEqual(t.created, [ID_A]);
+  assert.match(buildSheetView({ phase: 'creating' }).card.title, /Создаём/);
+  assert.match(buildSheetView({ phase: 'ready', created: true }).card.text, /создана таблица «PFA — личные финансы»/);
+});
+
+test('W34: экран — Диск не прочитан -> поле для ссылки, создание не вызывается', async () => {
+  let called = false;
+  const t = creatingController({ result: { action: 'none-unknown', note: 'drive-error' }, createTable: async () => { called = true; } });
+  t.controller.start();
+  await settle();
+  assert.equal(called, false);
+  assert.equal(t.controller.getState().phase, 'choose');
+});
+
+test('W34: экран — сбой создания -> «Повторить» заново читает Диск; сбой подготовки -> таблица всё равно запоминается', async () => {
+  let attempts = 0;
+  const t = creatingController({ createTable: async () => { attempts += 1; if (attempts === 1) throw new TableCreateError('create', 'x'); return { action: 'created', id: ID_B, driveSaved: true }; } });
+  t.controller.start();
+  await settle();
+  assert.equal(t.controller.getState().phase, 'create-failed');
+  assert.deepEqual(buildSheetView(t.controller.getState()).card.buttons.map((b) => b.action), [ACTION.CHECK, ACTION.CHOOSE]);
+  await t.controller.check();
+  await settle();
+  assert.deepEqual(t.saved, [ID_B]);
+
+  const init = creatingController({ createTable: async () => { throw new TableCreateError('init', 'x', { spreadsheetId: ID_A, driveSaved: true }); } });
+  init.controller.start();
+  await settle();
+  assert.deepEqual(init.saved, [ID_A]);
+  assert.deepEqual(init.created, []);
+});
