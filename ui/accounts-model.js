@@ -1,0 +1,98 @@
+/**
+ * QUEUE-18 (W53–W55): счета для экрана «Счета». Без DOM и сети.
+ * Счёт появляется сам из операций и завершённых импортов; лист Accounts хранит только название и видимость.
+ * Остаток банковского счёта — из выписки с самой поздней датой конца периода, наличных — по записанным операциям.
+ * Неизвестный остаток так и остаётся неизвестным: ноль вместо него не подставляется.
+ */
+import { cancelReason } from '../js/import-cancel.js';
+import { CASH_BANK, CASH_CURRENCY, CASH_KEY, cashBalance } from '../js/cash-account.js';
+import { DASH, accountLabels, accountOfRow, fold, hiddenAccounts, parseDate, totalsOf } from './operations-model.js';
+
+const cell = (value) => (value == null ? '' : String(value));
+const FINISHED = new Set(['Completed', 'CompletedWithWarnings']);
+
+/** Завершённые импорты; отменённые и те, чья отмена не доведена до конца, не считаются. Поздний период сверху. */
+function finishedImports(imports, events) {
+  const reasons = new Set(events.map((event) => cell(event.Reason)));
+  const byText = (a, b) => (a < b ? 1 : a > b ? -1 : 0);
+  return imports.map((row, index) => ({ row, index }))
+    .filter(({ row }) => FINISHED.has(row.ImportStatus) && !reasons.has(cancelReason(cell(row.ImportID))))
+    .sort((a, b) => byText(cell(a.row.PeriodEnd), cell(b.row.PeriodEnd)) || byText(cell(a.row.CreatedAt || a.row.ImportDate), cell(b.row.CreatedAt || b.row.ImportDate)) || b.index - a.index)
+    .map(({ row }) => row);
+}
+
+/** Остаток по выписке. При одинаковом конце периода берётся загруженная позже, в которой остаток есть. */
+function statementBalance(own) {
+  const [latest] = own;
+  if (!latest) return { minor: null, date: '' };
+  const same = own.filter((row) => cell(row.PeriodEnd) === cell(latest.PeriodEnd));
+  const row = same.find((entry) => Number.isSafeInteger(entry.StatementBalance)) ?? latest;
+  return { minor: Number.isSafeInteger(row.StatementBalance) ? row.StatementBalance : null, date: parseDate(cell(row.PeriodEnd))?.text ?? '' };
+}
+
+/**
+ * @param {Object[]} items    операции (toItem), без операций отменённых импортов
+ * @param {{ imports: Object[], events: Object[], accounts: Object[] }} context
+ * @param {{ month?: string }} [options]  '' — весь период
+ * @returns {Object[]} видимые счета по названию, «Наличные» последними из видимых, скрытые — в конце
+ */
+export function accountViews(items, { imports = [], events = [], accounts = [] } = {}, { month = '' } = {}) {
+  const finished = finishedImports(imports, events);
+  const byKey = new Map();
+  const add = (source, currency) => {
+    const view = byKey.get(source.accountKey) ?? { key: source.accountKey, bank: source.bank, accountId: source.account, currencies: new Map(), items: [] };
+    if (currency) view.currencies.set(currency, (view.currencies.get(currency) ?? 0) + 1);
+    byKey.set(source.accountKey, view);
+    return view;
+  };
+  for (const item of items) if (item.accountKey !== `${DASH}|${DASH}`) add(item, item.currency).items.push(item);
+  for (const row of finished) if (cell(row.Bank) && cell(row.AccountID)) add(accountOfRow(row));
+  const rows = new Map();
+  for (const row of accounts) {
+    const source = accountOfRow(row);
+    if (source.bank === DASH || source.account === DASH) continue;
+    add(source);
+    rows.set(source.accountKey, row);
+  }
+  const hidden = hiddenAccounts(accounts);
+  const labels = accountLabels([...byKey.values()].map((view) => ({ bank: view.bank, account: view.accountId, accountKey: view.key })), accounts, { reveal: true });
+  const cash = cashBalance(items.map((item) => item.values));
+  const views = [...byKey.values()].map((view) => {
+    const row = rows.get(view.key) ?? null;
+    const isCash = view.key === CASH_KEY;
+    const own = finished.filter((entry) => accountOfRow(entry).accountKey === view.key);
+    const currency = isCash ? CASH_CURRENCY : [...view.currencies].sort((a, b) => b[1] - a[1])[0]?.[0] ?? (cell(row?.Currency).trim().toUpperCase() || CASH_CURRENCY);
+    const total = totalsOf(view.items.filter((item) => !month || item.month === month), view.items).get(currency) ?? { income: 0, expense: 0 };
+    return {
+      key: view.key, bank: view.bank, accountId: view.accountId, currency, isCash, active: !hidden.has(view.key), label: labels.get(view.key),
+      name: cell(row?.AccountName).trim(), savedName: cell(row?.AccountName), tail: isCash ? '' : tailOf(view.accountId),
+      balance: isCash ? { minor: cash.exists ? cash.minor : null, date: '' } : statementBalance(own),
+      opening: isCash ? cash.opening : null, lastImport: own[0] ?? null, income: total.income, expense: total.expense,
+    };
+  });
+  const order = (view) => (view.active ? 0 : 2) + (view.isCash ? 1 : 0);
+  return views.sort((a, b) => order(a) - order(b) || a.label.localeCompare(b.label, 'ru'));
+}
+
+export function tailOf(account) {
+  const tail = account.replace(/[^\p{L}\p{N}]/gu, '');
+  return account === DASH ? '' : tail.length > 4 ? tail.slice(-4) : account;
+}
+
+/** Итог по видимым счетам, у каждой валюты свой. unknown — сколько счетов без известного остатка. */
+export function balanceTotals(views) {
+  const totals = new Map();
+  let unknown = 0;
+  for (const view of views) {
+    if (!view.active) continue;
+    if (view.balance.minor === null) { unknown += 1; continue; }
+    totals.set(view.currency, (totals.get(view.currency) ?? 0) + view.balance.minor);
+  }
+  // Тенге первыми, остальные валюты по алфавиту.
+  const rank = ([currency]) => (currency === CASH_CURRENCY ? '' : currency);
+  return { totals: new Map([...totals].sort((a, b) => (rank(a) < rank(b) ? -1 : 1))), unknown };
+}
+
+/** Занято ли название другим счётом. «Наличные» — всегда имя счёта наличных. */
+export const isNameTaken = (views, view, name) => views.some((other) => other.key !== view.key && [other.name, other.label].some((text) => fold(text) === fold(name)))
+  || (!view.isCash && fold(name) === fold(CASH_BANK));

@@ -1,0 +1,50 @@
+// QUEUE-18 (W55): название и видимость счёта в листе Accounts. Строка появляется при первой такой правке.
+// Времени изменения в этом листе нет: чужую правку ловит сравнение прежних значений (updateAccountRow).
+import { stableUuid } from './import-commit.js';
+import { EDIT_REASON } from './change-history.js';
+import { TransactionEditError, toEditError, withEditLock } from './transaction-edit.js';
+
+export const ACCOUNT_NAME_LIMIT = 40;
+const text = (value) => (value == null ? '' : String(value));
+const readRows = async (sheetsApi, name) => (await sheetsApi.readSheet(name)).rows.map((row) => row.values);
+
+/**
+ * @param {{ bank, accountId, currency }} options.account
+ * @param {{ name: string, active: boolean }} options.expected  что видел пользователь; счёт без строки — { name: '', active: true }
+ * @param {{ name: string, active: boolean }} options.next      пустое название — вернуть обычную подпись
+ * @returns {Promise<{ changedAt, transactions: [], events, accounts }>}
+ */
+export const saveAccount = async (options = {}) => withEditLock(options, async ({ sheetsApi, account, expected, next, operationId, now = new Date() }) => {
+  if (!sheetsApi) throw new TypeError('sheetsApi обязателен');
+  const fail = (code, message) => { throw new TransactionEditError(code, message); };
+  if (typeof operationId !== 'string' || !operationId || !text(account?.bank) || !text(account?.accountId) || !expected) fail('INVALID_INPUT', 'Не указан счёт.');
+  if (typeof next?.name !== 'string' || typeof next?.active !== 'boolean' || next.name !== next.name.trim()) fail('INVALID_INPUT', 'Неверное название счёта.');
+  if (next.name.length > ACCOUNT_NAME_LIMIT) fail('INVALID_INPUT', `Название длиннее ${ACCOUNT_NAME_LIMIT} знаков.`);
+  const at = (now instanceof Date ? now : new Date(now)).toISOString();
+  try {
+    const own = (await readRows(sheetsApi, 'Accounts')).filter((row) => text(row.AccountID).trim() === account.accountId && text(row.Bank).trim() === account.bank);
+    if (own.length > 1) fail('CONFLICT', 'Счёт встречается в листе Accounts несколько раз. Проверьте лист.');
+    const current = own.length ? { name: text(own[0].AccountName), active: own[0].IsActive !== false } : { name: '', active: true };
+    const same = (a, b) => a.name === b.name && a.active === b.active;
+    const events = [];
+    if (!same(current, next)) {
+      if (!same(current, expected)) fail('CONFLICT', 'Счёт успели изменить в другом месте. Ничего не записано. Обновите список и повторите.');
+      const groupId = await stableUuid(`pfa-edit-group|${operationId}`);
+      for (const [field, before, after] of [['AccountName', current.name, next.name], ['IsActive', String(current.active), String(next.active)]]) {
+        if (before === after) continue;
+        events.push({
+          ChangeID: await stableUuid(`pfa-edit|${operationId}|${account.bank}|${account.accountId}|${field}`), ChangeGroupID: groupId, EntityType: 'Account', EntityID: account.accountId, TransactionID: '',
+          Field: field, OldValue: before, NewValue: after, ChangeType: 'Update', ChangedAt: at, ChangedBy: 'User', Source: 'UI / UserAction', RelatedEntityType: '', RelatedEntityID: '', Reason: EDIT_REASON.MANUAL,
+        });
+      }
+      const known = new Set((await readRows(sheetsApi, 'ChangeLog')).map((event) => text(event.ChangeID)));
+      const missing = events.filter((event) => !known.has(event.ChangeID));
+      if (missing.length) await sheetsApi.appendRowsBatch('ChangeLog', missing);
+      if (!own.length) await sheetsApi.appendRowsBatch('Accounts', [{ AccountID: account.accountId, Bank: account.bank, AccountName: next.name, Currency: text(account.currency), IsActive: next.active }]);
+      else await sheetsApi.updateAccountRow(account.accountId, { bank: account.bank, expected: { AccountName: current.name, IsActive: current.active }, changes: { AccountName: next.name, IsActive: next.active } });
+    }
+    return { changedAt: at, transactions: [], events, accounts: await readRows(sheetsApi, 'Accounts') };
+  } catch (error) {
+    throw toEditError(error);
+  }
+});

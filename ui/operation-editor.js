@@ -2,19 +2,21 @@
  * QUEUE-16, 17: карточка операции, тип, категория, связь перевода, покупка для возврата и действия с выбранными.
  *
  * createOperationEditor({ dialogs, editor, state, onApplied, onCategories, onStale, focusItem, newId })
- *   editor — js/sheets-link.js: { edit, seedCategories, createCategory }; сети и входа модуль не знает.
- *   state() -> { items, categories, events, imports, labels } — то, что сейчас показано.
+ *   editor — js/sheets-link.js: { edit, addSpending, createCashAccount, moveToCash, saveAccount, seedCategories, createCategory }; сети и входа модуль не знает.
+ *   state() -> { items, categories, events, imports, accounts, labels } — то, что сейчас показано.
  *   onApplied(result) — записано; onCategories(rows) — лист Categories изменился; onStale() — список нужно перечитать.
  */
 import { editBlock, pairTransferId } from '../js/transaction-edit.js';
 import { EDIT_REASON, REVIEWED, appliedEvents, isManualCategory } from '../js/change-history.js';
-import { DASH, categoryLook, fold, hasCategory, isEditable, isLinked, ofOperations, plural, similarTo, typeChanges, typeLabel, typeOptions } from './operations-model.js';
+import { DEFAULT_SPENDING, isCashLeg, isCashRow, isManualRow, isOpening, isSpending } from '../js/cash-account.js';
+import { createCashForms } from './cash-form.js';
+import { DASH, HIDDEN_LABEL, categoryLook, fold, formatPlain, hasCategory, hiddenAccounts, isEditable, isLinked, ofOperations, parseDate, plural, similarTo, typeChanges, typeLabel, typeOptions } from './operations-model.js';
 import { pairFinder, purchasesFor, usableItems } from './review-model.js';
 
 const COMMENT_MAX = 500;
 const NAME_MAX = 40;
 const PURCHASES_SHOWN = 30;
-const FIELD = { CategoryID: 'Категория', Comment: 'Комментарий', Status: 'Учёт', Type: 'Тип', TransferID: 'Вторая сторона перевода', RelatedTransactionID: 'Покупка', RelationshipStatus: 'Проверка' };
+const FIELD = { CategoryID: 'Категория', Comment: 'Комментарий', Status: 'Учёт', Type: 'Тип', TransferID: 'Вторая сторона перевода', RelatedTransactionID: 'Покупка', RelationshipStatus: 'Проверка', Amount: 'Сумма', Date: 'Дата', Description: 'Описание' };
 const TYPE_NAMES = { Transfer: 'Перевод между своими счетами' };
 const TYPE_NOTES = {
   Transfer: 'Не считается ни расходом, ни доходом.',
@@ -29,6 +31,7 @@ const REASON_TEXT = {
   [EDIT_REASON.REVIEW]: 'ответ в «Требуют проверки»',
   [EDIT_REASON.LINK]: 'перевод связан',
   [EDIT_REASON.UNLINK]: 'связь снята',
+  [EDIT_REASON.CREATE]: 'внесено вручную',
 };
 const cell = (value) => (value == null ? '' : String(value));
 const cleanText = (value) => cell(value).replace(/\s+/g, ' ').trim();
@@ -64,37 +67,42 @@ export function createOperationEditor({ dialogs, editor, state, onApplied, onCat
     : { code: 'NO_VERSION', message: 'В таблице у операции нет ключа или времени изменения, поэтому менять её небезопасно.' });
 
   // ---- запись ----
+  const writing = new WeakSet(); // окна, из которых запись уже идёт: второе нажатие ничего не делает
 
   /**
    * Записать и показать итог. view — окно, из которого начали, или null (отмена из уведомления).
    * Повтор отправляет то же действие с тем же ключом: двойных записей не будет. Промис: записано ли с первого раза.
+   * send(attempt) — другая запись вместо правки операций; undo(result) — чем её отменить: параметры save или null.
    */
-  function save(view, { items, reason, message, undoable = true }) {
+  function save(view, { items = [], reason, message, undoable = true, send = null, undo: undoOf = null, after = null }) {
     const attempt = { items, reason, operationId: newId(), now: new Date().toISOString() };
     const before = new Map(state().items.map((item) => [item.id, item.values]));
     const run = async () => {
+      if (view && writing.has(view)) return false;
+      if (view) writing.add(view);
       if (view?.isOpen()) view.busy('Сохраняем…');
       else dialogs.toast('Сохраняем…', { sticky: true });
       let result;
       try {
-        result = await editor.edit(attempt);
+        result = await (send ? send(attempt) : editor.edit(attempt));
       } catch (error) {
         showFailure(error);
         return false;
+      } finally {
+        if (view) writing.delete(view);
       }
       onApplied(result);
       view?.close();
-      const undo = undoable ? {
-        label: 'Отменить',
-        run: () => save(null, {
-          items: items.map(({ transactionId, changes }) => ({
-            transactionId, expectedUpdatedAt: result.changedAt,
-            changes: Object.fromEntries(Object.keys(changes).map((field) => [field, cell(before.get(transactionId)?.[field])])),
-          })),
-          reason: EDIT_REASON.UNDO, message: 'Изменение отменено', undoable: false,
-        }),
+      const back = send ? undoOf?.(result) : undoable ? {
+        items: items.map(({ transactionId, changes }) => ({
+          transactionId, expectedUpdatedAt: result.changedAt,
+          changes: Object.fromEntries(Object.keys(changes).map((field) => [field, cell(before.get(transactionId)?.[field])])),
+        })),
       } : null;
-      dialogs.toast(message, { action: undo });
+      const undo = back ? { label: 'Отменить', run: () => save(null, { reason: EDIT_REASON.UNDO, message: 'Изменение отменено', undoable: false, ...back }) } : null;
+      if (message) dialogs.toast(message, { action: undo });
+      else dialogs.hideToast();
+      after?.(result);
       return true;
     };
     const showFailure = (error) => {
@@ -278,7 +286,9 @@ export function createOperationEditor({ dialogs, editor, state, onApplied, onCat
     const readOnly = item.archived || Boolean(block);
     const linked = isLinked(item);
     const types = readOnly || linked ? [] : typeOptions(item);
-    const similar = types.length ? similarTo(item, items).filter((entry) => !blockOf(entry) && !isLinked(entry)) : [];
+    const manualRow = !readOnly && isManualRow(item.values);
+    // «Трата наличными» без описания с другими такими же ничего общего не имеет.
+    const similar = types.length && !(isSpending(item.values) && item.description === DEFAULT_SPENDING) ? similarTo(item, items).filter((entry) => !blockOf(entry) && !isLinked(entry)) : [];
     const manual = new Set(similar.filter(isManual));
     let category = item.categoryId;
     let type = item.type;
@@ -288,6 +298,8 @@ export function createOperationEditor({ dialogs, editor, state, onApplied, onCat
       make('div', `ed-amount${item.amount?.kind === 'credit' ? ' is-credit' : ''}`, item.amount ? item.amount.text : DASH),
       make('div', 'ed-name', item.description),
     ];
+    const own = manualRow ? cash.manualFields(item) : null;
+    if (own) body.push(...own.nodes);
     if (item.archived) body.push(notice('Исключена из учёта', block ? block.message : 'Строка хранится в таблице, но в итогах её нет.'));
     else if (block) body.push(notice('Сейчас изменить нельзя', block.message));
 
@@ -367,9 +379,9 @@ export function createOperationEditor({ dialogs, editor, state, onApplied, onCat
 
     const facts = make('div', 'ed-sec');
     const source = imports.find((entry) => cell(entry.ImportID) === cell(item.values.ImportID));
-    facts.append(pair('Дата', item.dateText), pair('Счёт', item.account === DASH ? labels.get(item.accountKey) ?? DASH : `${item.bank}, ${item.account}`));
+    facts.append(...(own ? [] : [pair('Дата', item.dateText)]), pair('Счёт', accountText(item, labels)));
     if (source && cell(source.Filename)) facts.append(pair('Файл выписки', cell(source.Filename)));
-    facts.append(make('p', 'muted tiny', 'Дата, сумма, счёт и описание взяты из выписки и не меняются.'));
+    facts.append(make('p', 'muted tiny', originText(item)));
     body.push(facts, historyBlock(item, readOnly, () => view));
 
     const view = dialogs.open({
@@ -379,28 +391,30 @@ export function createOperationEditor({ dialogs, editor, state, onApplied, onCat
           return block ? null : button('primary', 'Вернуть в учёт', () => save(view, { items: [change(item, { Status: 'Confirmed' })], reason: EDIT_REASON.RESTORE, message: 'Операция снова учитывается' }));
         }
         if (readOnly) return null;
-        return [button('danger', 'Исключить из учёта', () => exclude([item], view)), button('primary', 'Сохранить', submit)];
+        return [isOpening(item.values) ? null : button('danger', 'Исключить из учёта', () => exclude([item], view)), button('primary', 'Сохранить', submit)];
       },
     });
 
     function submit() {
-      const own = {};
+      const manualChanges = own ? own.read(view) : {};
+      if (!manualChanges) return;
+      const changes = { ...manualChanges };
       const text = cleanText(comment.value);
       const withCategory = hasCategory({ type });
-      if (type !== item.type) Object.assign(own, typeChanges(item, type));
-      if (withCategory && category !== item.categoryId) own.CategoryID = category;
+      if (type !== item.type) Object.assign(changes, typeChanges(item, type));
+      if (withCategory && category !== item.categoryId) changes.CategoryID = category;
       if (type === 'Refund' && purchaseId && purchaseId !== cell(item.values.RelatedTransactionID)) {
-        own.RelatedTransactionID = purchaseId;
-        if (cell(item.values.RelationshipStatus) === REVIEWED) own.RelationshipStatus = '';
+        changes.RelatedTransactionID = purchaseId;
+        if (cell(item.values.RelationshipStatus) === REVIEWED) changes.RelationshipStatus = '';
       }
-      if (text !== cleanText(item.comment)) own.Comment = text;
+      if (text !== cleanText(item.comment)) changes.Comment = text;
       const common = (entry) => ({
         ...(type !== item.type ? typeChanges(entry, type) : {}),
         ...(withCategory && category && entry.categoryId !== category ? { CategoryID: category } : {}),
       });
       const together = similarBox.input.checked === true && type !== 'Refund'
         ? similar.filter((entry) => typeOptions(entry).includes(type) && (!manual.has(entry) || manualBox.input.checked === true) && Object.keys(common(entry)).length) : [];
-      const list = [...(Object.keys(own).length ? [change(item, own)] : []), ...together.map((entry) => change(entry, common(entry), EDIT_REASON.SIMILAR))];
+      const list = [...(Object.keys(changes).length ? [change(item, changes)] : []), ...together.map((entry) => change(entry, common(entry), EDIT_REASON.SIMILAR))];
       if (!list.length) { view.close(); return; }
       save(view, {
         items: list, reason: EDIT_REASON.MANUAL,
@@ -410,6 +424,23 @@ export function createOperationEditor({ dialogs, editor, state, onApplied, onCat
       });
     }
   }
+
+  /** Счёт в карточке операции: скрытый не называется, у «Наличных» номера нет. */
+  function accountText(item, labels) {
+    const label = labels.get(item.accountKey) ?? DASH;
+    if (hiddenAccounts(state().accounts).has(item.accountKey)) return HIDDEN_LABEL;
+    if (item.account === DASH || isCashRow(item.values)) return label;
+    const full = `${item.bank}, ${item.account}`;
+    return label === full || label.startsWith(`${item.bank} ··`) ? full : label.includes(full) ? label : `${label} (${full})`;
+  }
+  function originText(item) {
+    if (isOpening(item.values)) return 'С этой даты считается остаток наличных. Доходом эта сумма не считается.';
+    if (isCashLeg(item.values)) return 'Запись создана приложением, когда вы перевели снятие на «Наличные».';
+    if (isCashRow(item.values)) return isLinked(item) ? 'Запись внесена вручную. Пока она связана с переводом, сумма и дата не меняются.' : 'Запись внесена вручную.';
+    return 'Дата, сумма, счёт и описание взяты из выписки и не меняются.';
+  }
+  /** Снять связь. Зачисление на «Наличные» без своего снятия не учитывается. */
+  const unlinkChanges = (entry) => ({ TransferID: '', ...(isCashLeg(entry.values) ? { Status: 'Archived' } : {}) });
 
   /** Вторая сторона перевода: показать и снять связь или связать, если подходящая операция есть. */
   function transferBlock(item, readOnly, getView) {
@@ -421,12 +452,17 @@ export function createOperationEditor({ dialogs, editor, state, onApplied, onCat
       box.append(make('p', null, other ? `${other.description}, ${other.dateText}, ${accountOf(other)}, ${other.amount?.text ?? DASH}` : 'Операции нет в таблице.'));
       if (!readOnly) {
         box.append(button('secondary', 'Снять связь', () => save(getView(), {
-          items: [item, other].filter(Boolean).map((entry) => change(entry, { TransferID: '' })), reason: EDIT_REASON.UNLINK, message: 'Связь снята',
+          items: [item, other].filter(Boolean).map((entry) => change(entry, unlinkChanges(entry))), reason: EDIT_REASON.UNLINK, message: 'Связь снята',
         })));
       }
       return box;
     }
+    const toCash = !readOnly && cash.canMove(item);
     const options = readOnly ? [] : pairFinder(usableItems(items, { events, imports }), events)(item, { all: true });
+    if (toCash) {
+      box.append(make('p', 'muted tiny', 'Если это снятие в банкомате, переведите его на «Наличные»: расходом станет то, что вы купите.'),
+        button('secondary', 'Перевести на «Наличные»', () => cash.ensure(() => cash.move(getView(), item))));
+    }
     box.append(make('p', 'muted tiny', options.length ? 'Есть подходящая операция на другом счёте.' : 'Не связана. Если загрузить выписку другого вашего счёта, приложение найдёт подходящую операцию.'));
     if (options.length) box.append(button('secondary', 'Выбрать и связать', () => pickPair(item, options, (other) => linkPair(getView(), item, other))));
     return box;
@@ -451,6 +487,8 @@ export function createOperationEditor({ dialogs, editor, state, onApplied, onCat
       if (field === 'TransferID') return value ? 'связана' : 'не связана';
       if (field === 'RelatedTransactionID') return value ? state().items.find((entry) => entry.id === value)?.description ?? 'выбрана' : 'не выбрана';
       if (field === 'RelationshipStatus') return value === REVIEWED ? 'проверено' : 'не отмечено';
+      if (field === 'Amount') return formatPlain(Number(value) || 0, item.currency);
+      if (field === 'Date') return parseDate(value)?.text ?? DASH;
       return value ? `«${value}»` : 'пусто';
     };
     const seen = new Set();
@@ -475,7 +513,7 @@ export function createOperationEditor({ dialogs, editor, state, onApplied, onCat
 
   /** Какие операции можно менять и почему остальные пропускаем. */
   function split(list) {
-    const usable = list.filter((item) => !item.archived && !blockOf(item));
+    const usable = list.filter((item) => !item.archived && !blockOf(item) && !isOpening(item.values));
     return { usable, skipped: list.length - usable.length };
   }
   const skippedNote = (count, why) => (count > 0 ? make('p', 'muted tiny', `Пропустим: ${count}. ${why}`) : null);
@@ -616,5 +654,7 @@ export function createOperationEditor({ dialogs, editor, state, onApplied, onCat
     });
   }
 
-  return Object.freeze({ openCard, bulkCategory, bulkComment, bulkType, exclude, tag, save, change, linkPair, pickCategory, pickPurchase });
+  const cash = createCashForms({ dialogs, editor, state, save, pickCategory, categoryTag, newId, unlinkChanges });
+
+  return Object.freeze({ cash, openCard, bulkCategory, bulkComment, bulkType, exclude, tag, save, change, linkPair, pickCategory, pickPurchase });
 }

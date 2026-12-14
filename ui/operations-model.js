@@ -5,6 +5,7 @@
 import { resolveRefunds } from '../js/calculations.js';
 import { REVIEWED } from '../js/change-history.js';
 import { TYPES_BY_DIRECTION } from '../js/transaction-edit.js';
+import { CASH_BANK, CASH_KEY, OPENING_TYPE } from '../js/cash-account.js';
 
 export const DASH = '—';
 const NBSP = '\u00A0';
@@ -20,6 +21,7 @@ export const TYPE_LABELS = Object.freeze({
   Refund: 'Возврат',
   CashWithdrawal: 'Наличные',
   Investment: 'Инвестиция',
+  [OPENING_TYPE]: 'Остаток на начало',
 });
 
 const isLeapYear = (year) => (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
@@ -71,6 +73,17 @@ function readAmount({ Amount: amount, Direction: direction, Currency: currency }
   return { signed: dir === 'debit' && amount > 0 ? -amount : amount, currency: code, kind: amount === 0 ? 'zero' : dir };
 }
 
+/** Сумма без знака «+»: остатки. */
+export const formatPlain = (minor, currency) => formatSigned(minor, currency).replace('+', '');
+
+/** Банк, счёт и их общий ключ у любой строки таблицы: Transactions, ImportLog, Accounts. */
+export function accountOfRow(values) {
+  const bank = textOrDash(values.Bank);
+  // номер счёта из одних цифр таблица может вернуть числом
+  const account = Number.isSafeInteger(values.AccountID) ? String(values.AccountID) : textOrDash(values.AccountID);
+  return { bank, account, accountKey: `${bank}|${account}` };
+}
+
 /** Amount — целое число минимальных единиц (тиын). */
 export function formatAmount(values) {
   const read = readAmount(values);
@@ -85,9 +98,6 @@ export function toItem(entry) {
     : {};
   const date = parseDate(values.Date);
   const read = readAmount(values);
-  const bank = textOrDash(values.Bank);
-  // номер счёта из одних цифр таблица может вернуть числом
-  const account = Number.isSafeInteger(values.AccountID) ? String(values.AccountID) : textOrDash(values.AccountID);
   const type = textOrDash(values.Type);
   return {
     values,
@@ -97,9 +107,7 @@ export function toItem(entry) {
     timeKey: parseTimeKey(values.Time),
     dateText: date ? date.text : DASH,
     month: date ? `${date.key.slice(0, 4)}-${date.key.slice(4, 6)}` : '',
-    bank,
-    account,
-    accountKey: `${bank}|${account}`,
+    ...accountOfRow(values),
     description: textOrDash(values.Description),
     comment: cell(values.Comment).trim(),
     categoryId: cell(values.CategoryID),
@@ -138,16 +146,44 @@ export function typeChanges(item, type) {
 /** Без ключа или времени изменения строку нельзя безопасно записать. */
 export const isEditable = (item) => item.id !== '' && typeof item.values.UpdatedAt === 'string' && item.values.UpdatedAt !== '';
 
-/** Подпись счёта: «Kaspi ·· 4417». Если у двух счетов она совпала — номер целиком. */
-export function accountLabels(items) {
+/** Ключи счетов, которые пользователь скрыл (лист Accounts). Пустая ячейка IsActive — счёт виден. */
+export const hiddenAccounts = (accounts = []) => new Set(accounts.filter((row) => row.IsActive === false).map((row) => accountOfRow(row).accountKey));
+export const HIDDEN_LABEL = 'Скрытый счёт';
+
+/** Заменить изменённые операции и добавить новые: после записи таблица не перечитывается. */
+export function mergeRows(items, transactions) {
+  const fresh = new Map(transactions.map((values) => [cell(values.TransactionID), values]));
+  const next = items.map((item) => {
+    const values = fresh.get(item.id);
+    fresh.delete(item.id);
+    return values ? toItem({ rowNumber: item.rowNumber, values }) : item;
+  });
+  let rowNumber = items.reduce((max, item) => Math.max(max, item.rowNumber), 1);
+  for (const values of fresh.values()) next.push(toItem({ rowNumber: rowNumber += 1, values }));
+  return next;
+}
+
+/**
+ * Подпись счёта: своё название, иначе «Kaspi ·· 4417». Если у двух счетов она совпала — номер целиком.
+ * Скрытый счёт нигде, кроме экрана «Счета» (reveal), не называется.
+ */
+export function accountLabels(items, accounts = [], { reveal = false } = {}) {
+  const names = new Map(accounts.map((row) => [accountOfRow(row).accountKey, cell(row.AccountName).trim()]));
+  const hidden = reveal ? new Set() : hiddenAccounts(accounts);
   const short = (item) => {
     const tail = item.account.replace(/[^\p{L}\p{N}]/gu, '');
     return item.account === DASH ? item.bank : `${item.bank} ·· ${tail.length > 4 ? tail.slice(-4) : item.account}`;
   };
-  const labels = new Map(items.map((item) => [item.accountKey, { short: short(item), full: item.account === DASH ? item.bank : `${item.bank}, ${item.account}` }]));
+  const label = (item) => {
+    if (hidden.has(item.accountKey)) return { short: HIDDEN_LABEL, full: HIDDEN_LABEL };
+    const name = names.get(item.accountKey) || (item.accountKey === CASH_KEY ? CASH_BANK : '');
+    const full = item.account === DASH ? item.bank : `${item.bank}, ${item.account}`;
+    return name ? { short: name, full: `${name} (${full})` } : { short: short(item), full };
+  };
+  const labels = new Map(items.map((item) => [item.accountKey, label(item)]));
   const seen = new Map();
   for (const { short: text } of labels.values()) seen.set(text, (seen.get(text) ?? 0) + 1);
-  return new Map([...labels].map(([key, label]) => [key, seen.get(label.short) > 1 ? label.full : label.short]).sort((a, b) => a[1].localeCompare(b[1], 'ru')));
+  return new Map([...labels].map(([key, text]) => [key, seen.get(text.short) > 1 ? text.full : text.short]).sort((a, b) => a[1].localeCompare(b[1], 'ru')));
 }
 
 /** Месяцы, за которые есть операции; новые сверху. */

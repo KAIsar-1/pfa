@@ -11,8 +11,12 @@ export const EDIT_REASON = Object.freeze({
   REVIEW: 'USER_REVIEWED',       // QUEUE-17: ответ в «Требуют проверки»
   LINK: 'USER_LINKED_TRANSFER',
   UNLINK: 'USER_UNLINKED_TRANSFER',
+  CREATE: 'USER_CREATED',        // QUEUE-18: строка внесена вручную или создана по нажатию пользователя
 });
 export const EDITABLE_FIELDS = Object.freeze(['CategoryID', 'Comment', 'Status', 'Type', 'TransferID', 'RelatedTransactionID', 'RelationshipStatus']);
+/** QUEUE-18: ещё и эти поля, но только у строк, внесённых вручную (js/cash-account.js, isManualRow). */
+export const MANUAL_FIELDS = Object.freeze(['Amount', 'Date', 'Description']);
+const HISTORY_FIELDS = [...EDITABLE_FIELDS, ...MANUAL_FIELDS];
 /** Значение RelationshipStatus: пользователь ответил, что второй стороны перевода или покупки в таблице нет. */
 export const REVIEWED = 'Reviewed';
 const text = (value) => (value == null ? '' : String(value));
@@ -20,7 +24,7 @@ const text = (value) => (value == null ? '' : String(value));
 /** События операции, которые действительно привели к текущему значению поля; новые сверху. */
 export function appliedEvents(values, events) {
   const id = text(values?.TransactionID);
-  const now = Object.fromEntries(EDITABLE_FIELDS.map((field) => [field, text(values?.[field])]));
+  const now = Object.fromEntries(HISTORY_FIELDS.map((field) => [field, text(values?.[field])]));
   const result = [];
   for (let index = events.length - 1; index >= 0; index -= 1) {
     const event = events[index];

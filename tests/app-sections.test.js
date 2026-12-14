@@ -155,8 +155,8 @@ test('nextTableReady: «готово» запоминается; сбой пов
 test('меню: Главная, Операции, Счета, Бюджеты; неготовые экраны — не ссылки и помечены «скоро»', async () => {
   const ctx = start();
   await settle();
-  assert.deepEqual(ctx.items().map((li) => textOf(li)), ['Главная скоро', 'Операции', 'Счета скоро', 'Бюджеты скоро']);
-  assert.deepEqual(ctx.items().map((li) => Boolean(li.find((n) => n.tagName === 'a'))), [false, true, false, false]);
+  assert.deepEqual(ctx.items().map((li) => textOf(li)), ['Главная скоро', 'Операции', 'Счета', 'Бюджеты скоро']);
+  assert.deepEqual(ctx.items().map((li) => Boolean(li.find((n) => n.tagName === 'a'))), [false, true, true, false]);
   ctx.app.stop();
 });
 

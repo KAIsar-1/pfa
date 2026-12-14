@@ -1,5 +1,6 @@
 /** Google Sheets API adapter. fetch/token are injected; no UI/parser dependencies. */
 import { coerceSheetValue, mapSheetRow } from './sheets-mapper.js';
+import { isManualRow } from './cash-account.js';
 
 export const SHEET_SCHEMAS = Object.freeze({
   Transactions: Object.freeze(['TransactionID','SourceTransactionID','Date','Time','Bank','AccountID','Description','NormalizedDescription','Merchant','Amount','Currency','Direction','Type','CategoryID','SubcategoryID','TransferID','RelatedTransactionID','Fingerprint','ImportID','Comment','Status','CreatedAt','UpdatedAt','RelationshipStatus']),
@@ -701,7 +702,9 @@ export function createSheetsApi({
     if (!Array.isArray(items) || !items.length) throw new SheetsApiError('EMPTY_BATCH', 'Пакет изменений пуст.');
     if (typeof changedAt !== 'string' || !changedAt) throw new SheetsApiError('INVALID_CHANGES', 'Требуется время изменения.');
     const headers = SHEET_SCHEMAS.Transactions;
-    const allowed = new Set(['CategoryID', 'Comment', 'Status', 'Type', 'TransferID', 'RelatedTransactionID', 'RelationshipStatus']);
+    // QUEUE-18: сумма, дата и описание — только у строк «Наличных», внесённых вручную.
+    const manual = new Set(['Amount', 'Date', 'Description', 'NormalizedDescription']);
+    const allowed = new Set(['CategoryID', 'Comment', 'Status', 'Type', 'TransferID', 'RelatedTransactionID', 'RelationshipStatus', ...manual]);
     for (const { transactionId, expectedUpdatedAt, changes } of items) {
       if (typeof transactionId !== 'string' || !transactionId) throw new SheetsApiError('INVALID_KEY', 'Требуется TransactionID.');
       if (typeof expectedUpdatedAt !== 'string' || !expectedUpdatedAt) throw new SheetsApiError('EXPECTED_VERSION_REQUIRED', 'Требуется expectedUpdatedAt из открытой записи.');
@@ -739,7 +742,8 @@ export function createSheetsApi({
         const row = locate(before, transactionId);
         if (isDone(row.values, changes)) continue;
         if (row.values.UpdatedAt !== expectedUpdatedAt) throw new SheetsApiError('VERSION_CONFLICT', 'Запись изменилась после открытия. Сохранение остановлено.');
-        for (const [field, value] of Object.entries({ ...changes, UpdatedAt: changedAt })) {
+        if (Object.keys(changes).some((field) => manual.has(field)) && !isManualRow(row.values)) throw new SheetsApiError('INVALID_CHANGES', 'Это поле операции менять нельзя.');
+        for (const [field, value] of Object.entries({ ...changes, ...(changes.Amount ? { Amount: coerceSheetValue('Amount', changes.Amount) } : {}), UpdatedAt: changedAt })) {
           data.push({ range: `'Transactions'!${columnName(headers.indexOf(field))}${row.rowNumber}`, majorDimension: 'ROWS', values: [[value]] });
         }
       }
@@ -770,5 +774,41 @@ export function createSheetsApi({
     return result;
   }
 
-  return Object.freeze({ readSheet, appendRowsBatch, updateRowOptimistic, updateTransactionsBatch, updateImportLogStatus, cancelImportLog, archiveImportTransactions, updateDuplicateDecision, inspectSpreadsheet, initializeSheets, schemas: SHEET_SCHEMAS, sheetOrder: SHEET_ORDER });
+  // QUEUE-18 (W55): название и видимость счёта. В Accounts нет UpdatedAt, поэтому чужая правка видна по прежним
+  // значениям: запись идёт, только если обе ячейки те же, что видел пользователь. Уже записанное — готово.
+  async function updateAccountRow(accountId, { bank, expected, changes } = {}) {
+    if (typeof accountId !== 'string' || !accountId) throw new SheetsApiError('INVALID_KEY', 'Требуется AccountID.');
+    if (typeof changes?.AccountName !== 'string' || typeof changes?.IsActive !== 'boolean' || !expected) throw new SheetsApiError('INVALID_CHANGES', 'Неверные изменения счёта.');
+    const same = (values, wanted) => String(values.AccountName ?? '') === wanted.AccountName && (values.IsActive !== false) === wanted.IsActive;
+    const locate = (sheet) => {
+      const found = sheet.rows.filter(({ values }) => String(values.AccountID ?? '').trim() === accountId && String(values.Bank ?? '').trim() === bank);
+      if (found.length !== 1) throw new SheetsApiError(found.length ? 'DUPLICATE_KEY' : 'ROW_NOT_FOUND', 'Счёт должен встречаться в Accounts ровно один раз.');
+      return found[0];
+    };
+    const execute = async () => {
+      const row = locate(await readSheet('Accounts'));
+      if (same(row.values, changes)) return { ok: true, updated: { ...row.values } };
+      if (!same(row.values, expected)) throw new SheetsApiError('VERSION_CONFLICT', 'Счёт изменился после открытия. Сохранение остановлено.');
+      const headers = SHEET_SCHEMAS.Accounts;
+      const data = ['AccountName', 'IsActive'].map((field) => ({
+        range: `'Accounts'!${columnName(headers.indexOf(field))}${row.rowNumber}`, majorDimension: 'ROWS', values: [[changes[field]]],
+      }));
+      try {
+        await request(`${root}/values:batchUpdate`, { method: 'POST', readOnly: false, body: { valueInputOption: 'RAW', data } });
+      } catch (error) {
+        if (!isUnknownWrite(error)) throw error;
+      }
+      let after;
+      try { after = locate(await readSheet('Accounts')); } catch {
+        throw new SheetsApiError('UPDATE_VERIFICATION_UNKNOWN', 'Изменения отправлены, но проверить их не удалось. Повторите действие.', { details: { writeOutcome: 'UNKNOWN' } });
+      }
+      if (!same(after.values, changes)) throw new SheetsApiError('POST_WRITE_CONFLICT', 'Контрольное чтение после записи выявило расхождение. Проверьте лист Accounts.');
+      return { ok: true, updated: { ...after.values } };
+    };
+    const result = writeQueue.then(execute, execute);
+    writeQueue = result.then(() => undefined, () => undefined);
+    return result;
+  }
+
+  return Object.freeze({ readSheet, updateAccountRow, appendRowsBatch, updateRowOptimistic, updateTransactionsBatch, updateImportLogStatus, cancelImportLog, archiveImportTransactions, updateDuplicateDecision, inspectSpreadsheet, initializeSheets, schemas: SHEET_SCHEMAS, sheetOrder: SHEET_ORDER });
 }

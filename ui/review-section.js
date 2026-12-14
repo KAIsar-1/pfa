@@ -2,7 +2,7 @@
  * QUEUE-17 (W47–W51): экран «Требуют проверки». Карточка — один вопрос, на который может ответить только пользователь.
  *
  * mountReviewSection({ root, documentRef, loadReview, resolveDuplicate, editor, onCount, onChanged }) -> { reload, apply, destroy }
- *   loadReview() -> { rows, categories, events, imports, duplicates } (js/sheets-link.js);
+ *   loadReview() -> { rows, categories, events, imports, accounts, duplicates } (js/sheets-link.js);
  *   onCount(total | null) — сколько карточек по всем счетам, для значка в шапке; null — ещё не известно;
  *   onChanged(result) — ответ записан; apply(result) — правка записана в другом разделе.
  * Сети и входа модуль не знает. Весь текст выводится через textContent.
@@ -11,7 +11,7 @@ import { createDialogs } from './dialogs.js';
 import { mountDuplicatesReview } from './duplicates-review.js';
 import { createOperationEditor } from './operation-editor.js';
 import { EDIT_REASON, REVIEWED } from '../js/change-history.js';
-import { DASH, accountLabels, categoryLook, ofOperations, plural, sumText, toItem, typeChanges } from './operations-model.js';
+import { DASH, accountLabels, categoryLook, hiddenAccounts, mergeRows, ofOperations, plural, sumText, toItem, typeChanges } from './operations-model.js';
 import { KINDS, reviewCards } from './review-model.js';
 
 export const PAGE_SIZE = 20;
@@ -33,8 +33,9 @@ export function mountReviewSection({ root, documentRef = document, windowRef = d
   let loading = false;
   let saving = false;
   let items = [];
-  let context = null;        // { categories, events, imports, duplicates }
+  let context = null;        // { categories, events, imports, accounts, duplicates }
   let labels = new Map();
+  let hidden = new Set();    // скрытые счета: в фильтре их нет
   let cards = [];
   let tab = 'all';
   let limit = PAGE_SIZE;
@@ -60,7 +61,7 @@ export function mountReviewSection({ root, documentRef = document, windowRef = d
 
   const edit = createOperationEditor({
     dialogs, editor, onApplied, focusItem: () => {},
-    state: () => ({ items, labels, categories: context?.categories ?? [], events: context?.events ?? [], imports: context?.imports ?? [] }),
+    state: () => ({ items, labels, categories: context?.categories ?? [], events: context?.events ?? [], imports: context?.imports ?? [], accounts: context?.accounts ?? [] }),
     onStale: () => { reload(); },
     onCategories(rows) { if (context) context.categories = rows; },
   });
@@ -72,8 +73,9 @@ export function mountReviewSection({ root, documentRef = document, windowRef = d
     return accounts.size ? list.filter((pair) => accounts.has(accountKey(pair.newTx)) || accounts.has(accountKey(pair.existingTx))) : list;
   }
   function compute() {
-    labels = accountLabels(items);
-    for (const key of [...accounts]) if (!labels.has(key)) accounts.delete(key);
+    labels = accountLabels(items, context.accounts);
+    hidden = hiddenAccounts(context.accounts);
+    for (const key of [...accounts]) if (!labels.has(key) || hidden.has(key)) accounts.delete(key);
     const all = reviewCards(items, context);
     cards = accounts.size ? reviewCards(items, { ...context, accounts }) : all;
     onCount(all.length + context.duplicates.length);
@@ -82,10 +84,10 @@ export function mountReviewSection({ root, documentRef = document, windowRef = d
   /** Ответ записан здесь или правка — в «Операциях»: карточки пересчитываются без чтения таблицы. */
   function apply(result) {
     if (destroyed || !context) return;
-    const fresh = new Map(result.transactions.map((values) => [cell(values.TransactionID), values]));
     const known = new Set(context.events.map((event) => event.ChangeID));
     context.events.push(...result.events.filter((event) => !known.has(event.ChangeID)));
-    items = items.map((item) => (fresh.has(item.id) ? toItem({ rowNumber: item.rowNumber, values: fresh.get(item.id) }) : item));
+    if (result.accounts) context.accounts = result.accounts;
+    items = mergeRows(items, result.transactions);
     compute();
     render();
     if (loading) reload(); // список перечитывался во время записи и мог получить прежние строки
@@ -148,7 +150,7 @@ export function mountReviewSection({ root, documentRef = document, windowRef = d
   // ---- вкладки и счета ----
   function openAccounts() {
     const refilter = () => { limit = PAGE_SIZE; compute(); render(); duplicates?.reload(); };
-    const rows = [...labels].map(([key, label]) => {
+    const rows = [...labels].filter(([key]) => !hidden.has(key)).map(([key, label]) => {
       const row = make('label', 'check is-option');
       const input = make('input');
       input.type = 'checkbox';
@@ -185,7 +187,7 @@ export function mountReviewSection({ root, documentRef = document, windowRef = d
     accountButton.replaceChildren(make('span', 'account-name', text), arrow);
     accountButton.setAttribute('aria-label', `Фильтр по счетам: ${text}`);
     accountButton.className = `field account-filter${names.length ? ' is-on' : ''}`;
-    accountButton.hidden = labels.size < 2;
+    accountButton.hidden = [...labels.keys()].filter((key) => !hidden.has(key)).length < 2;
   }
 
   function render() {
@@ -327,6 +329,7 @@ export function mountReviewSection({ root, documentRef = document, windowRef = d
   }
 
   function content(card, redraw) {
+    if (card.cash) return cashContent(card);
     if (card.pair) return pairContent(card);
     if (card.kind === 'refund') return refundContent(card);
     return groupContent(card, redraw);
@@ -360,6 +363,21 @@ export function mountReviewSection({ root, documentRef = document, windowRef = d
       isTransfer ? hint(out ? 'Оплата человеку или за услугу — это расход. Перевод между своими счетами расходом не считается.' : 'Деньги от другого человека — это доход. Перевод между своими счетами доходом не считается.') : null,
       categoryField(card, isTransfer ? `Категория, если это ${out ? 'расход' : 'доход'} (необязательно)` : 'Категория', redraw),
       footer,
+    ];
+  }
+
+  /** Снятие в банкомате: деньги не потрачены, а перешли из карты в кошелёк. */
+  function cashContent(card) {
+    const [item] = card.ops;
+    const single = (type, message) => save(card, [edit.change(item, typeChanges(item, type))], message);
+    return [
+      head(item.description, '', 'Снятие?'), rows(card),
+      hint('Снятие — ещё не расход: деньги перешли в кошелёк. Расходом станет то, что вы купите за наличные.'),
+      actions(
+        button('secondary', 'Между своими счетами', () => single('Transfer', 'Отмечено как перевод между своими счетами')),
+        button('secondary', 'Это расход', () => single('Expense', 'Записано в расходы')),
+        button('primary', 'Перевести на «Наличные»', () => edit.cash.ensure(() => answer(card, () => edit.cash.move(null, item)))),
+      ),
     ];
   }
 

@@ -4,6 +4,7 @@
  */
 import { REVIEWED, appliedEvents } from '../js/change-history.js';
 import { canPair, canRefund, editBlock } from '../js/transaction-edit.js';
+import { isWithdrawal } from '../js/cash-account.js';
 import { descriptionKey, isEditable, isLinked } from './operations-model.js';
 
 export const KINDS = Object.freeze([['transfer', 'Переводы'], ['category', 'Без категории'], ['refund', 'Возвраты'], ['duplicate', 'Дубликаты']]);
@@ -82,7 +83,7 @@ function groups(list, kind) {
 }
 
 /**
- * Карточки проверки: пары переводов, возвраты, переводы по описанию, расходы без категории; внутри — крупные сверху.
+ * Карточки проверки: снятия наличных, пары переводов, возвраты, переводы по описанию, расходы без категории; внутри — крупные сверху.
  * @param {Object[]} items  операции (toItem)
  * @param {{ events: Object[], imports: Object[], accounts?: Set<string> }} context  accounts пуст — все счета
  */
@@ -92,8 +93,15 @@ export function reviewCards(items, { events = [], imports = [], accounts = new S
   const find = pairFinder(usable, events);
   const used = new Set();
   const pairs = [];
+  const withdrawals = [];
   // Сначала списания, затем зачисления без своей пары; каждая операция — не больше чем в одной карточке.
   const transfers = usable.filter((item) => item.type === 'Transfer' && !isLinked(item));
+  // Снятие — само по себе вопрос: совпадение суммы с пополнением другого счёта случайно.
+  for (const item of transfers) {
+    if (!isWithdrawal(item.values) || isReviewed(item)) continue;
+    used.add(item);
+    withdrawals.push({ kind: 'transfer', key: `cash|${item.id}`, cash: true, ops: [item] });
+  }
   for (const item of [...transfers.filter((entry) => entry.signed < 0), ...transfers.filter((entry) => entry.signed > 0)]) {
     if (used.has(item)) continue;
     const options = find(item).filter((other) => !used.has(other));
@@ -111,7 +119,7 @@ export function reviewCards(items, { events = [], imports = [], accounts = new S
   }).map((item) => ({ kind: 'refund', key: `refund|${item.id}`, ops: [item] }));
   const bySize = (list) => list.sort((a, b) => sizeOf(b) - sizeOf(a));
   const cards = [
-    ...bySize(pairs), ...bySize(refunds),
+    ...bySize(withdrawals), ...bySize(pairs), ...bySize(refunds),
     ...bySize(groups(transfers.filter((item) => !used.has(item) && !isReviewed(item)), 'transfer')),
     ...bySize(groups(usable.filter((item) => item.type === 'Expense' && !item.categoryId), 'category')),
   ];

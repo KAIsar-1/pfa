@@ -1,0 +1,267 @@
+/**
+ * QUEUE-18 (W53, W55): экран «Счета» — остатки, доходы и расходы по счетам, название и видимость счёта.
+ *
+ * mountAccountsSection({ root, documentRef, loadTransactions, editor, onChanged, actionsRoot, openOperations }) -> { reload, destroy }
+ *   editor — js/sheets-link.js; onChanged(result) — правка записана; actionsRoot — место для кнопки в заголовке страницы;
+ *   openOperations(ключ счёта) — вызывается перед переходом по ссылке «Операции».
+ * Единственный экран, где видны скрытые счета. Сети и входа модуль не знает. Весь текст выводится через textContent.
+ */
+import { ACCOUNT_NAME_LIMIT } from '../js/accounts.js';
+import { createDialogs } from './dialogs.js';
+import { accountViews, balanceTotals, isNameTaken } from './accounts-model.js';
+import { createOperationEditor } from './operation-editor.js';
+import { DASH, accountLabels, formatPlain, formatSigned, mergeRows, monthTitle, monthsOf, parseDate, toItem } from './operations-model.js';
+
+const cell = (value) => (value == null ? '' : String(value));
+const cleanText = (value) => cell(value).replace(/\s+/g, ' ').trim();
+
+export function mountAccountsSection({ root, documentRef = document, windowRef = documentRef?.defaultView ?? null, loadTransactions, editor, onChanged = () => {}, actionsRoot = null, openOperations = () => {} } = {}) {
+  if (!root || typeof root.replaceChildren !== 'function') throw new TypeError('root обязателен.');
+  if (typeof loadTransactions !== 'function' || !editor) throw new TypeError('loadTransactions и editor обязательны.');
+  const section = documentRef.createElement('section');
+  section.className = 'operations-section accounts-section';
+  section.setAttribute('aria-label', 'Счета');
+  const dialogs = createDialogs({ host: section, documentRef, windowRef });
+  const { make, button } = dialogs;
+
+  let generation = 0;
+  let destroyed = false;
+  let loading = false;
+  let items = [];
+  let context = null;   // { categories, events, imports, accounts }
+  let views = [];
+  let month = null;     // null — ещё не выбирали: последний месяц с операциями
+  const openers = new Map(); // ключ счёта -> кнопка, открывающая его карточку
+
+  const body = make('div');
+  section.append(body);
+  root.replaceChildren(section);
+  const addCash = button('secondary', '+ Наличные', () => edit.cash.createAccount({ returnFocus: () => openers.get(views.find((view) => view.isCash)?.key) ?? addCash }));
+  addCash.setAttribute('aria-label', 'Добавить счёт «Наличные»');
+  addCash.hidden = true;
+  actionsRoot?.replaceChildren(addCash);
+
+  const edit = createOperationEditor({
+    dialogs, editor, onApplied, focusItem: () => focusAccount(views.find((view) => view.isCash)?.key),
+    state: () => ({ items, labels: accountLabels(items, context?.accounts), categories: context?.categories ?? [], events: context?.events ?? [], imports: context?.imports ?? [], accounts: context?.accounts ?? [] }),
+    onStale: () => { reload(); },
+    onCategories(rows) { if (context) context.categories = rows; },
+  });
+  const focusAccount = (key) => openers.get(key)?.focus?.({ preventScroll: true });
+
+  // ---- данные ----
+  function reload() {
+    if (destroyed) return Promise.resolve();
+    generation += 1;
+    loading = true;
+    section.setAttribute('aria-busy', 'true');
+    if (!context) showState('st', 'status', 'Загрузка счетов…', 'Читаем данные из Google Таблицы.');
+    return run(generation);
+  }
+  async function run(id) {
+    let loaded = null;
+    try {
+      const [sheet, extra] = await Promise.all([loadTransactions(), editor.load()]);
+      if (Array.isArray(sheet?.rows) && extra) loaded = { rows: sheet.rows, extra };
+    } catch { /* сообщение ниже */ }
+    if (destroyed || id !== generation) return;
+    loading = false;
+    section.setAttribute('aria-busy', 'false');
+    if (!loaded) {
+      if (context) { dialogs.toast('Не удалось обновить счета. На экране то, что загрузилось раньше.', { error: true, action: { label: 'Повторить', run: reload } }); return; }
+      showState('st err', 'alert', 'Не удалось загрузить счета', 'Проверьте подключение к Google Таблицам и повторите попытку.', button('secondary', 'Повторить', () => { reload(); }));
+      return;
+    }
+    context = loaded.extra;
+    const cancelled = new Set(context.imports.filter((row) => row.ImportStatus === 'Cancelled').map((row) => cell(row.ImportID)));
+    items = loaded.rows.map(toItem).filter((item) => !item.archived || !cancelled.has(cell(item.values.ImportID)));
+    render();
+  }
+  /** Правка записана: экран пересчитывается без чтения таблицы. */
+  function onApplied(result) {
+    onChanged(result);
+    if (destroyed || !context) return;
+    const known = new Set(context.events.map((event) => event.ChangeID));
+    context.events.push(...result.events.filter((event) => !known.has(event.ChangeID)));
+    if (result.accounts) context.accounts = result.accounts;
+    items = mergeRows(items, result.transactions);
+    render();
+    if (loading) reload(); // таблица перечитывалась во время записи и могла отдать прежние строки
+  }
+
+  // ---- экран ----
+  function showState(className, role, title, text, action = null) {
+    const box = make('div', className);
+    box.setAttribute('role', role);
+    box.append(make('h3', null, title), make('p', null, text));
+    if (action) { const row = make('div', 'btns'); row.append(action); box.append(row); }
+    body.replaceChildren(box);
+  }
+
+  function render() {
+    openers.clear();
+    const months = monthsOf(items);
+    if (month === null || (month && !months.includes(month))) month = months[0] ?? '';
+    views = accountViews(items, context, { month });
+    addCash.hidden = views.some((view) => view.isCash && view.opening);
+    if (!views.length) {
+      showState('st', 'status', 'Счетов пока нет', 'Счёт банка появится сам после первой выписки: нажмите «Загрузить выписку» вверху. Наличные можно добавить сейчас кнопкой «+ Наличные».');
+      return;
+    }
+    const list = make('div', 'acc-list');
+    list.append(...views.map(accountCard));
+    body.replaceChildren(totalsBlock(), toolbar(months), list);
+  }
+
+  function totalsBlock() {
+    const { totals, unknown } = balanceTotals(views);
+    const box = make('div', 'acc-totals');
+    box.append(make('span', 'muted', 'Всего на счетах'));
+    box.append(...(totals.size ? [...totals].map(([currency, minor]) => make('b', null, formatPlain(minor, currency))) : [make('b', null, DASH)]));
+    if (unknown) box.append(make('small', null, `Без счетов, остаток которых неизвестен: ${unknown}`));
+    return box;
+  }
+
+  function toolbar(months) {
+    const bar = make('div', 'toolbar');
+    const select = make('select', 'field');
+    select.setAttribute('aria-label', 'Период доходов и расходов');
+    select.replaceChildren(...[['', 'Весь период'], ...months.map((key) => [key, monthTitle(key)])].map(([key, text]) => {
+      const option = make('option', null, text);
+      option.value = key;
+      return option;
+    }));
+    select.value = month;
+    select.addEventListener('change', () => {
+      month = select.value;
+      render();
+      body.querySelector?.('select')?.focus?.();
+    });
+    bar.append(select, make('span', 'muted tiny', 'Доходы и расходы за этот период. Остаток от него не зависит.'));
+    return bar;
+  }
+
+  const metaOf = (view) => [view.label.startsWith(view.bank) ? '' : [view.bank, view.tail].filter(Boolean).join(' ·· '), view.currency].filter(Boolean).join(' · ');
+  function balanceNote(view) {
+    if (view.isCash) return view.balance.minor === null ? 'остаток на начало не указан' : 'по записанным операциям';
+    if (view.balance.minor !== null) return `по выписке от ${view.balance.date || DASH}`;
+    return view.lastImport ? 'в выписке нет остатка' : 'нет завершённой выписки';
+  }
+
+  function accountCard(view) {
+    const card = make('article', `card acc${view.active ? '' : ' is-hidden-account'}`);
+    const opener = button('acc-open', undefined, () => openAccount(view.key));
+    opener.setAttribute('aria-haspopup', 'dialog');
+    openers.set(view.key, opener);
+    const mark = make('span', 'acc-mark', view.label.slice(0, 1).toLocaleUpperCase('ru'));
+    mark.setAttribute('aria-hidden', 'true');
+    const names = make('span', 'acc-names');
+    names.append(make('span', 'acc-name', view.label), make('small', null, metaOf(view)));
+    opener.append(mark, names);
+    const top = make('div', 'acc-top');
+    top.append(opener, ...(view.active ? [] : [make('span', 'pill', 'Скрыт')]));
+
+    const flow = make('div', 'acc-flow');
+    for (const [title, minor, className] of [['Доходы', view.income, 'is-credit'], ['Расходы', -view.expense, '']]) {
+      const cellNode = make('div');
+      cellNode.append(make('small', null, title), make('b', minor ? className : '', minor ? formatSigned(minor, view.currency) : formatPlain(0, view.currency)));
+      flow.append(cellNode);
+    }
+    card.append(top, make('div', `acc-balance${view.balance.minor < 0 ? ' is-negative' : ''}`, view.balance.minor === null ? DASH : formatPlain(view.balance.minor, view.currency)), make('small', null, balanceNote(view)), flow);
+    if (view.active) {
+      const actions = make('div', 'actions');
+      const link = make('a', 'btn secondary', 'Операции');
+      link.setAttribute('href', '#operations');
+      link.setAttribute('aria-label', `Операции счёта «${view.label}»`);
+      link.addEventListener('click', () => openOperations(view.key));
+      actions.append(link);
+      if (view.isCash) {
+        const spend = button('primary', '+ Трата', () => edit.cash.spend({ returnFocus: () => openers.get(view.key) }));
+        spend.setAttribute('aria-label', 'Записать трату наличными');
+        actions.append(spend);
+      }
+      card.append(actions);
+    }
+    return card;
+  }
+
+  // ---- карточка счёта ----
+  function fact(label, value) {
+    const row = make('div', 'kv');
+    row.append(make('span', null, label), typeof value === 'string' ? make('b', null, value) : value);
+    return row;
+  }
+
+  function openAccount(key) {
+    const view = views.find((entry) => entry.key === key);
+    if (!view) return;
+    const wrap = make('label', 'fieldset');
+    const input = make('input', 'field');
+    input.type = 'text';
+    input.value = view.name;
+    // Без своего названия счёт называется так же, как раньше: «Kaspi ·· 4417» или «Наличные».
+    input.placeholder = view.name ? 'Без своего названия' : view.label;
+    input.setAttribute('maxlength', String(ACCOUNT_NAME_LIMIT));
+    wrap.append(make('span', null, 'Название'), input);
+
+    const facts = make('div', 'ed-sec');
+    if (view.isCash) {
+      facts.append(fact('Валюта', view.currency));
+      if (view.opening) {
+        facts.append(fact(`Остаток на начало, ${parseDate(cell(view.opening.Date))?.text ?? DASH}`, formatPlain(view.opening.Amount, view.currency)));
+        const change = button('secondary', 'Изменить остаток на начало', () => {
+          const item = items.find((entry) => entry.values === view.opening);
+          dialog.close();
+          if (item) edit.openCard(item);
+        });
+        const row = make('div', 'btns');
+        row.append(change);
+        facts.append(row);
+      }
+    } else {
+      const last = view.lastImport;
+      facts.append(fact('Банк', view.bank), fact('Номер', view.accountId), fact('Валюта', view.currency),
+        fact('Последняя выписка', last ? [cell(last.Filename), parseDate(cell(last.PeriodEnd)) ? `до ${parseDate(cell(last.PeriodEnd)).text}` : ''].filter(Boolean).join(', ') || DASH : DASH));
+    }
+    const submit = (own) => {
+      const name = cleanText(input.value);
+      if (name && isNameTaken(views, view, name)) { own.say('Счёт с таким названием уже есть.'); input.focus?.(); return; }
+      if (name === view.name) { own.close(); return; }
+      store(own, view, { name, active: view.active }, 'Название сохранено');
+    };
+    const dialog = dialogs.open({
+      title: view.label, kind: 'side', returnFocus: () => openers.get(key),
+      body: [
+        make('div', 'ed-amount', view.balance.minor === null ? DASH : formatPlain(view.balance.minor, view.currency)), make('small', null, balanceNote(view)), wrap, facts,
+        make('p', 'muted tiny field-note', view.active ? 'Скрытый счёт виден только здесь и не входит в общий остаток. Его операции остаются в доходах и расходах.' : 'Счёт скрыт: он виден только здесь и не входит в общий остаток. Его операции остаются в доходах и расходах.'),
+      ],
+      foot: (own) => [
+        button('secondary', view.active ? 'Скрыть счёт' : 'Показать счёт', () => store(own, view, { name: view.name, active: !view.active }, view.active ? 'Счёт скрыт' : 'Счёт снова показан')),
+        button('primary', 'Сохранить', () => submit(own)),
+      ],
+    });
+  }
+
+  /** Записать название и видимость; «Отменить» возвращает прежние. */
+  function store(own, view, next, message) {
+    const account = { bank: view.bank, accountId: view.accountId, currency: view.currency };
+    const before = { name: view.savedName, active: view.active };
+    const send = (expected, wanted) => ({ operationId, now }) => editor.saveAccount({ account, expected, next: wanted, operationId, now });
+    return edit.save(own, {
+      send: send(before, next), message,
+      undo: () => ({ send: send(next, { ...before, name: before.name.trim() }) }),
+    });
+  }
+
+  function destroy() {
+    if (destroyed) return;
+    destroyed = true;
+    generation += 1;
+    dialogs.destroy();
+    addCash.remove();
+    section.remove();
+  }
+
+  reload();
+  return Object.freeze({ reload, destroy });
+}

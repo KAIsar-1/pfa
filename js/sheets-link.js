@@ -15,6 +15,8 @@ import { loadPossibleDuplicates as loadPairs, resolvePossibleDuplicate } from '.
 import { loadRecentImports as loadImports, cancelImport as cancelImportRun } from './import-cancel.js';
 import { editTransactions } from './transaction-edit.js';
 import { createCategory, seedCategories } from './categories.js';
+import { addSpending, createCashAccount, moveToCash } from './cash-operations.js';
+import { saveAccount } from './accounts.js';
 import { resolveConfig, readStoredSpreadsheetId, storeSpreadsheetId } from './spreadsheet-setting.js';
 
 /**
@@ -59,9 +61,9 @@ export function createSheetsLink({
     const api = getApi();
     const read = new Map();
     const readSheet = (name) => { if (!read.has(name)) read.set(name, api.readSheet(name)); return read.get(name); };
-    const [transactions, categories, events, imports] = await Promise.all(['Transactions', 'Categories', 'ChangeLog', 'ImportLog', 'ImportDuplicates'].map(readSheet));
+    const [transactions, categories, events, imports, accounts] = await Promise.all(['Transactions', 'Categories', 'ChangeLog', 'ImportLog', 'Accounts', 'ImportDuplicates'].map(readSheet));
     const values = (sheet) => sheet.rows.map((row) => row.values);
-    return { rows: transactions.rows, categories: values(categories), events: values(events), imports: values(imports), duplicates: await loadPairs({ readSheet }) };
+    return { rows: transactions.rows, categories: values(categories), events: values(events), imports: values(imports), accounts: values(accounts), duplicates: await loadPairs({ readSheet }) };
   }
   // W17: решение по возможному дубликату.
   const resolveDuplicate = async ({ duplicateCheckId, decision }) => resolvePossibleDuplicate({ sheetsApi: getApi(), duplicateCheckId, decision, now: now() });
@@ -71,13 +73,19 @@ export function createSheetsLink({
   const cancelImport = async ({ importId }) => cancelImportRun({ sheetsApi: getApi(), importId, now: now() });
 
   // QUEUE-16: правка операций (раздел «Операции»). load — то, что нужно кроме самих операций.
+  const write = (run) => async (options) => run({ ...options, sheetsApi: getApi(), now: options.now ?? now() });
   const editor = Object.freeze({
     async load() {
       const read = async (name) => (await getApi().readSheet(name)).rows.map((row) => row.values);
-      const [categories, events, imports] = await Promise.all([read('Categories'), read('ChangeLog'), read('ImportLog')]);
-      return { categories, events, imports };
+      const [categories, events, imports, accounts] = await Promise.all(['Categories', 'ChangeLog', 'ImportLog', 'Accounts'].map(read));
+      return { categories, events, imports, accounts };
     },
-    edit: async (options) => editTransactions({ ...options, sheetsApi: getApi(), now: options.now ?? now() }),
+    edit: write(editTransactions),
+    // QUEUE-18: «Наличные» и карточка счёта
+    addSpending: write(addSpending),
+    createCashAccount: write(createCashAccount),
+    moveToCash: write(moveToCash),
+    saveAccount: write(saveAccount),
     seedCategories: async () => seedCategories(getApi()),
     createCategory: async (options) => createCategory(getApi(), options),
   });

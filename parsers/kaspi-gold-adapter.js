@@ -11,6 +11,9 @@ import { parseKaspiGoldPages, extractStatementInfo } from "./kaspi-gold.js";
  *    to tell a top-up from the user's own other-bank card from a payment from
  *    another person. The user can reclassify after confirmation.
  *
+ *  - "Снятие" is a cash withdrawal: the money only moves from the card to the wallet,
+ *    so it is a transfer. The user links it to the «Наличные» account in «Требуют проверки».
+ *
  * A label that is not in this table is NOT guessed: the row is reported in
  * `unmapped` and blocks automatic completion of the import.
  */
@@ -18,7 +21,8 @@ export const DEFAULT_TYPE_MAP = Object.freeze({
   "Покупка": "Expense",
   "Пополнение": "Income",
   "Перевод": "Transfer",
-  "Перевод на свой": "Transfer"
+  "Перевод на свой": "Transfer",
+  "Снятие": "Transfer"
 });
 
 /**

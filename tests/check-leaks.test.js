@@ -43,7 +43,7 @@ function git(cwd, ...args) {
 
 function makeSandbox(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'check-leaks-test-'));
-  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
   const repo = path.join(root, 'repo');
   fs.mkdirSync(repo);
   git(repo, 'init', '-q');
@@ -582,7 +582,7 @@ test('круглые суммы пропускаются рядом с реал�
 // ---------------------------------------------------------------------------
 test('CRLF, core.autocrlf=true и путь с пробелами и кириллицей не мешают находкам', (t) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'check-leaks-test-'));
-  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
   const repo = path.join(root, 'папка с пробелом', 'repo');
   fs.mkdirSync(repo, { recursive: true });
   git(repo, 'init', '-q');

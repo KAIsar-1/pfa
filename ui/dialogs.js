@@ -50,7 +50,7 @@ export function createDialogs({ host, documentRef = document, windowRef = docume
       isOpen = false;
       opened.delete(view);
       dialog.remove();
-      const target = before?.isConnected ? before : returnFocus?.();
+      const target = before?.isConnected && before !== documentRef.body ? before : returnFocus?.();
       target?.focus?.({ preventScroll: true });
       onClose?.();
     };

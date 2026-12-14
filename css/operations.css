@@ -84,7 +84,7 @@ button.opc{user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;
 .cat-list{display:grid;gap:2px;margin-top:12px}.cat-list p{margin:10px 0 0}
 .cat-opt{justify-content:flex-start;gap:10px;width:100%;padding:10px 12px;border:0;border-radius:10px;background:none;text-align:left;overflow-wrap:anywhere}.cat-opt:hover{background:var(--soft)}.cat-opt.is-new{color:var(--accent);font-weight:700}.cat-opt .cat{white-space:normal}
 .cur{margin-left:auto;color:var(--accent);font-size:12px}
-.ed-sec{margin-top:18px;padding-top:8px;border-top:1px solid var(--line)}.ed-sec p{margin:8px 0 0}.ed-choice{margin-top:14px}.ed-choice p{margin:0}
+.ed-sec{margin-top:18px;padding-top:8px;border-top:1px solid var(--line)}.ed-sec p,.ed-sec>button,.ed-sec>.btns{margin:8px 0 0}.ed-choice{margin-top:14px}.ed-choice p{margin:0}
 .hist{list-style:none;margin:6px 0 0;padding:0;display:grid;gap:10px}.hist li{border-left:2px solid var(--line);padding:2px 0 2px 12px;font-size:13px;overflow-wrap:anywhere}.hist small{display:block}
 .linkish{padding:0;border:0;background:none;color:var(--accent);text-decoration:underline;text-underline-offset:3px}
 
@@ -107,6 +107,20 @@ button.opc{user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;
 .review-side{display:grid;gap:4px;align-content:start;padding:12px 14px;border:1px solid var(--line);border-radius:12px;background:var(--bg)}
 .review-card .field{width:100%;background:var(--bg)}.review-card .cat-field{justify-content:space-between;font-weight:400;text-align:left}
 .item-opt{justify-content:space-between}.item-warn{color:var(--warn)}
+
+/* QUEUE-18: «Счета» и формы наличных */
+.acc-totals{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 18px;margin:0 0 16px}.acc-totals>span{flex:1 0 100%}.acc-totals b{font-size:28px;line-height:1.2;letter-spacing:-.5px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}.acc-totals small{flex:1 0 100%}
+.accounts-section .toolbar .tiny{flex:1 1 240px}
+.acc-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,320px),1fr));gap:18px;align-items:stretch}
+.acc{display:flex;flex-direction:column;margin:0}.acc>.actions{margin-top:auto;padding-top:16px}
+.acc-top{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:12px}
+.acc-open{flex:1 1 auto;justify-content:flex-start;gap:12px;min-width:0;padding:0;border:0;border-radius:10px;background:none;text-align:left}.acc-open:hover .acc-name{color:var(--accent)}
+.acc-mark{width:40px;height:40px;flex:none;display:inline-flex;align-items:center;justify-content:center;border-radius:12px;background:var(--soft);color:var(--accent);font-weight:800}
+.acc-names{display:grid;min-width:0}.acc-name{font-size:16px;font-weight:700;overflow-wrap:anywhere}.acc-names small{font-weight:400}
+.acc-balance{font-size:24px;font-weight:800;line-height:1.25;letter-spacing:-.4px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}.acc-balance.is-negative{color:var(--bad)}
+.acc-flow{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:14px;padding-top:12px;border-top:1px solid var(--line)}.acc-flow small,.acc-flow b{display:block}.acc-flow b{font-variant-numeric:tabular-nums;overflow-wrap:anywhere}.acc-flow .is-credit{color:var(--good)}
+.is-hidden-account{border-style:dashed}.is-hidden-account :is(.acc-balance,.acc-name){color:var(--muted)}
+.dlg .field.big{font-size:24px;font-weight:700;font-variant-numeric:tabular-nums}.field-note{margin:8px 0 0}.dlg-body>.field-note{margin:8px 0 0}.dlg-body>.fieldset:first-child{margin-top:0}
 
 /* W18: возможные дубликаты */
 .duplicates-list{display:grid;gap:10px;margin-top:12px}
@@ -135,6 +149,7 @@ button.opc{user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;
 .dlg.is-side{width:100vw;border:0;border-radius:0;padding-top:var(--sat)}
 .dlg-foot>*{flex:1 1 auto}
 .review-pair{grid-template-columns:minmax(0,1fr)}.review-bar .account-filter{width:100%}
+.acc-list{gap:12px}.accounts-section .toolbar .field{flex-basis:100%;width:100%}.acc>.actions{display:flex;flex-wrap:nowrap}.acc>.actions>*{flex:1 1 0;min-width:0}
 .review-card .section-head{flex-wrap:nowrap}
 }
 @media(max-width:1439px){.toast{bottom:calc(var(--tab-item) + 36px + var(--sab))}}

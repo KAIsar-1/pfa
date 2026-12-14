@@ -11,9 +11,14 @@
 // Связь — одинаковый TransferID у обеих операций и строка Transfers. Порядок: ChangeLog -> строка Transfers
 // со статусом NeedsReview -> одним запросом обе операции и Confirmed. Обрыв до последнего шага связи не создаёт,
 // повтор её достраивает; снятие связи — тоже один запрос. Строка Transfers не удаляется, она получает Cancelled.
+//
+// QUEUE-18 (W56–W58): у строк «Наличных», внесённых вручную, меняются ещё сумма, дата и описание. Зачисление
+// от снятия учитывается, только пока связано со своим снятием: без связи деньги посчитались бы дважды.
 import { stableUuid, IMPORT_LOCK_NAME } from './import-commit.js';
 import { cancelReason } from './import-cancel.js';
-import { EDIT_REASON, EDITABLE_FIELDS, REVIEWED, isUserExcluded } from './change-history.js';
+import { EDIT_REASON, EDITABLE_FIELDS, MANUAL_FIELDS, isUserExcluded, REVIEWED } from './change-history.js';
+import { AMOUNT_LIMIT, DESCRIPTION_LIMIT, LEG_PREFIX, isCashLeg, isDay, isManualRow, isOpening } from './cash-account.js';
+import { normalizeDescription } from './normalizer.js';
 
 export const COMMENT_LIMIT = 500;
 export const TRANSFER_WINDOW_DAYS = 3;
@@ -49,6 +54,9 @@ export function editBlock(values, { imports, events }) {
       return { code: 'CANCEL_PENDING', message: 'Отмена импорта этой выписки не доведена до конца. Завершите её в разделе «Импорт».' };
     }
   }
+  if (values?.Status === 'Archived' && isCashLeg(values)) {
+    return { code: 'CASH_LEG', message: 'Это зачисление от снятия, связь с которым снята. Чтобы вернуть его, откройте снятие и переведите на «Наличные».' };
+  }
   if (values?.Status === 'Archived' && !isUserExcluded(values, events)) {
     return { code: 'NOT_USER_EXCLUDED', message: 'Операция исключена как дубликат. Если её вернуть, сумма посчитается дважды.' };
   }
@@ -60,10 +68,20 @@ function checkItem(item) {
   if (!item || typeof item.transactionId !== 'string' || !item.transactionId) fail('Не указана операция.');
   if (typeof item.expectedUpdatedAt !== 'string' || !item.expectedUpdatedAt) fail('У операции пустое время изменения (UpdatedAt): менять её небезопасно.');
   const fields = Object.keys(item.changes ?? {});
-  if (!fields.length || fields.some((field) => !EDITABLE_FIELDS.includes(field) || typeof item.changes[field] !== 'string')) fail('Это поле менять нельзя.');
+  if (!fields.length || fields.some((field) => ![...EDITABLE_FIELDS, ...MANUAL_FIELDS].includes(field) || typeof item.changes[field] !== 'string')) fail('Это поле менять нельзя.');
   if (Object.hasOwn(item.changes, 'Status') && !['Confirmed', 'Archived'].includes(item.changes.Status)) fail('Неизвестный статус операции.');
   if (Object.hasOwn(item.changes, 'RelationshipStatus') && !/^[A-Za-z]{0,20}$/.test(item.changes.RelationshipStatus)) fail('Неизвестная отметка проверки.');
   if (Object.hasOwn(item.changes, 'Comment') && item.changes.Comment.length > COMMENT_LIMIT) fail(`Комментарий длиннее ${COMMENT_LIMIT} знаков.`);
+  if (Object.hasOwn(item.changes, 'Amount') && (!/^(0|[1-9]\d*)$/.test(item.changes.Amount) || Number(item.changes.Amount) > AMOUNT_LIMIT)) fail('Неверная сумма.');
+  if (Object.hasOwn(item.changes, 'Date') && !isDay(item.changes.Date)) fail('Неверная дата.');
+  if (Object.hasOwn(item.changes, 'Description') && (!item.changes.Description.trim() || item.changes.Description.length > DESCRIPTION_LIMIT)) fail(`Описание пустое или длиннее ${DESCRIPTION_LIMIT} знаков.`);
+}
+
+/** Сумма, дата и описание меняются только у строк, внесённых вручную: у остальных они из выписки. */
+function checkManual(values, changes) {
+  if (!MANUAL_FIELDS.some((field) => Object.hasOwn(changes, field))) return;
+  if (!isManualRow(values)) throw new TransactionEditError('INVALID_INPUT', 'Сумма, дата и описание взяты из выписки и не меняются.');
+  if (changes.Amount === '0' && !isOpening(values)) throw new TransactionEditError('INVALID_INPUT', 'Сумма должна быть больше нуля.');
 }
 
 const day = (value) => Date.parse(`${text(value)}T00:00:00.000Z`) / 86_400_000;
@@ -91,11 +109,13 @@ function checkPlan(plan, all) {
   for (const { values, next, changes } of plan) {
     const before = linkOf(values);
     const after = linkOf(next);
+    if (isOpening(values) && (next.Status !== 'Confirmed' || after || next.Type !== values.Type)) fail('CASH_OPENING', 'Остаток на начало нельзя исключить. Измените его сумму.');
     if (before && before === after && (next.Status === 'Archived' || next.Type !== values.Type)) fail('TRANSFER_LINKED', 'Операция связана с переводом. Сначала снимите связь.');
     if (before !== after) {
       if (before) unlinked.add(before);
       if (after) linked.set(after, [...(linked.get(after) ?? []), { before, next }]);
     }
+    if (isCashLeg(values) && (next.Status === 'Confirmed') !== Boolean(after)) fail('CASH_LEG', 'Зачисление на «Наличные» учитывается только вместе со своим снятием.');
     if (next.Type !== values.Type && ![values.Type, next.Type].every((type) => TYPES_BY_DIRECTION[values.Direction]?.includes(type))) fail('INVALID_INPUT', 'Такой тип не подходит к этой операции.');
     const typed = Object.hasOwn(changes, 'Type');
     if ((typed || changes.CategoryID) && text(next.CategoryID) && !['Expense', 'Income'].includes(next.Type)) fail('INVALID_INPUT', 'Категория есть только у расходов и доходов.');
@@ -115,7 +135,7 @@ function checkPlan(plan, all) {
     const debit = sides.find(({ next }) => next.Direction === 'Debit')?.next;
     const credit = sides.find(({ next }) => next.Direction === 'Credit')?.next;
     const ok = sides.length === 2 && debit && credit && sides.every(({ before, next }) => !before && next.Type === 'Transfer' && next.Status === 'Confirmed')
-      && canPair(debit, credit) && transferId === pairTransferId(text(debit.TransactionID), text(credit.TransactionID));
+      && (!isCashLeg(credit) || text(credit.TransactionID) === `${LEG_PREFIX}${text(debit.TransactionID)}`) && canPair(debit, credit) && transferId === pairTransferId(text(debit.TransactionID), text(credit.TransactionID));
     if (!ok) fail('PAIR_CONFLICT', 'Эти операции нельзя связать как перевод. Обновите список.');
     result.push({ transferId, status: 'Confirmed', debit, credit });
   }
@@ -130,24 +150,27 @@ function checkPlan(plan, all) {
  * @param {string|Date} options.now     время действия; при повторе — то же самое
  * @returns {Promise<{ changedAt: string, transactions: Object[], events: Object[] }>} строки Transactions после записи и события
  */
-export async function editTransactions(options = {}) {
+export const editTransactions = async (options = {}) => withEditLock(options, editUnlocked);
+
+/** Выполнить запись под общим замком. */
+export async function withEditLock(options, run) {
   // Одна вкладка за раз: тот же замок, что у импорта, его отмены и решений по дубликатам.
   const locks = 'locks' in options ? options.locks : globalThis.navigator?.locks;
-  if (!locks || typeof locks.request !== 'function') return editUnlocked(options);
+  if (!locks || typeof locks.request !== 'function') return run(options);
   let entered = false;
   try {
     return await locks.request(IMPORT_LOCK_NAME, { ifAvailable: true }, async (lock) => {
       entered = true;
       if (!lock) throw new TransactionEditError('IN_PROGRESS', 'В другой вкладке сейчас идёт запись. Дождитесь её завершения и повторите.');
-      return editUnlocked(options);
+      return run(options);
     });
   } catch (error) {
     if (entered) throw error;
-    return editUnlocked(options);
+    return run(options);
   }
 }
 
-async function editUnlocked({ sheetsApi, items, reason = EDIT_REASON.MANUAL, operationId, now = new Date() } = {}) {
+export async function editUnlocked({ sheetsApi, items, reason = EDIT_REASON.MANUAL, operationId, now = new Date() } = {}) {
   if (!sheetsApi) throw new TypeError('sheetsApi обязателен');
   if (typeof operationId !== 'string' || !operationId) throw new TransactionEditError('INVALID_INPUT', 'Не указано действие.');
   if (!Array.isArray(items) || !items.length) throw new TransactionEditError('INVALID_INPUT', 'Не выбрано ни одной операции.');
@@ -169,12 +192,14 @@ async function editUnlocked({ sheetsApi, items, reason = EDIT_REASON.MANUAL, ope
       const found = transactions.rows.filter(({ values }) => text(values.TransactionID) === item.transactionId);
       if (found.length !== 1) throw new TransactionEditError('CONFLICT', found.length ? 'Операция встречается в таблице несколько раз. Проверьте лист Transactions.' : 'Операции больше нет в таблице. Обновите список.');
       const { values } = found[0];
+      checkManual(values, item.changes);
       const done = values.UpdatedAt === changedAt && Object.entries(item.changes).every(([field, value]) => text(values[field]) === value);
       if (!done) {
         if (values.UpdatedAt !== item.expectedUpdatedAt) throw new TransactionEditError('CONFLICT', 'Операцию успели изменить в другом месте. Ничего не записано. Обновите список и повторите.');
         const block = editBlock(values, { imports, events: log });
-        if (block) throw new TransactionEditError(block.code, block.message);
-        plan.push({ values, changes: item.changes, next: { ...values, ...item.changes } });
+        // Связь со снятием возвращает зачисление в учёт; что пара верная, проверит checkPlan.
+        if (block && !(block.code === 'CASH_LEG' && item.changes.TransferID)) throw new TransactionEditError(block.code, block.message);
+        plan.push({ values, changes: item.changes, next: { ...values, ...item.changes, ...(item.changes.Amount ? { Amount: Number(item.changes.Amount) } : {}) } });
       }
       for (const [field, value] of Object.entries(item.changes)) {
         const changeId = await stableUuid(`pfa-edit|${operationId}|${item.transactionId}|${field}`);
@@ -209,7 +234,8 @@ async function editUnlocked({ sheetsApi, items, reason = EDIT_REASON.MANUAL, ope
       })));
     }
     const transfers = links.filter((link) => link.status === 'Confirmed' || known.some((row) => text(row.TransferID) === link.transferId)).map(({ transferId, status }) => ({ transferId, status }));
-    const result = await sheetsApi.updateTransactionsBatch(items, { changedAt, transfers });
+    const writes = items.map((item) => (Object.hasOwn(item.changes, 'Description') ? { ...item, changes: { ...item.changes, NormalizedDescription: normalizeDescription(item.changes.Description) } } : item));
+    const result = await sheetsApi.updateTransactionsBatch(writes, { changedAt, transfers });
     const ids = new Set(items.map((item) => item.transactionId));
     return {
       changedAt,
@@ -217,10 +243,15 @@ async function editUnlocked({ sheetsApi, items, reason = EDIT_REASON.MANUAL, ope
       events: [...log.filter((event) => event.ChangeGroupID === groupId), ...events],
     };
   } catch (error) {
-    if (error instanceof TransactionEditError) throw error;
-    if (['VERSION_CONFLICT', 'ROW_MOVED_CONFLICT'].includes(error?.code)) {
-      throw new TransactionEditError('CONFLICT', 'Таблица изменилась во время записи. Операции не изменены. Обновите список и повторите.', { cause: error });
-    }
-    throw new TransactionEditError('FAILED', 'Не удалось подтвердить запись. Нажмите «Повторить»: она продолжится с того же места.', { cause: error });
+    throw toEditError(error);
   }
+}
+
+/** Ошибка таблицы -> понятное сообщение. */
+export function toEditError(error) {
+  if (error instanceof TransactionEditError) return error;
+  if (['VERSION_CONFLICT', 'ROW_MOVED_CONFLICT'].includes(error?.code)) {
+    return new TransactionEditError('CONFLICT', 'Таблица изменилась во время записи. Данные не изменены. Обновите список и повторите.', { cause: error });
+  }
+  return new TransactionEditError('FAILED', 'Не удалось подтвердить запись. Нажмите «Повторить»: она продолжится с того же места.', { cause: error });
 }

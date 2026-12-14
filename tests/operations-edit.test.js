@@ -32,6 +32,12 @@ async function setup({ transactions, categories = STARTER_CATEGORIES, imports = 
   const root = new FakeEl('div');
   const section = mountOperationsSection({ root, documentRef: fakeDocument(), windowRef: null, loadTransactions: link.loadTransactions, editor: link.editor });
   await settle();
+  // Ключи записей считает пул потоков: под нагрузкой ответ может прийти позже, чем закончится settle().
+  const saved = async () => {
+    await settle();
+    for (let i = 0; i < 500 && textOf(root).includes('Сохраняем'); i += 1) await new Promise((resolve) => setTimeout(resolve, 10));
+    await settle();
+  };
   const dialogs = () => all(root, (n) => n.tagName === 'dialog');
   const button = (text, node = dialogs().at(-1) ?? root) => {
     const found = all(node, (n) => n.tagName === 'button' && textOf(n).includes(text));
@@ -41,7 +47,7 @@ async function setup({ transactions, categories = STARTER_CATEGORIES, imports = 
   return {
     root, section, server, dialogs, button,
     input: (label, node = dialogs().at(-1)) => all(node, (n) => n.tagName === 'label' && textOf(n).includes(label))[0].find((n) => n.tagName === 'input'),
-    press: async (text, node) => { button(text, node).click(); await settle(); },
+    press: async (text, node) => { button(text, node).click(); await saved(); },
     rows: () => all(root, (n) => hasClass(n, 'operation-item')),
     toast: () => all(root, (n) => hasClass(n, 'toast'))[0] ?? null,
     cell: async (id) => (await api.readSheet('Transactions')).rows.find(({ values }) => values.TransactionID === id).values,

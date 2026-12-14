@@ -1,18 +1,20 @@
 /**
  * Раздел «Операции»: список из листа Transactions с поиском, фильтрами, сортировкой и выбором нескольких.
  *
- * mountOperationsSection({ root, documentRef, loadTransactions, editor, onChanged }) -> { reload, destroy }
+ * mountOperationsSection({ root, documentRef, loadTransactions, editor, onChanged, actionsRoot }) -> { reload, showAccount, destroy }
+ * actionsRoot — место для кнопки «+ Трата» в заголовке страницы; showAccount(ключ) — показать операции одного счёта.
  * onChanged(result) — правка записана: «Требуют проверки» обновляет свои карточки без чтения таблицы.
  *
  * loadTransactions() возвращает то же, что readSheet('Transactions'): { rows: [{ rowNumber, values }] }.
  * editor (js/sheets-link.js) — категории, история и запись правок; без него список только для чтения.
  * Модуль ничего не знает о сети и авторизации. Весь текст выводится через textContent.
  */
+import { OPENING_TYPE, isOpening } from '../js/cash-account.js';
 import { createDialogs } from './dialogs.js';
 import { createIcon } from './icons.js';
 import { createOperationEditor } from './operation-editor.js';
 import {
-  DASH, DEFAULT_FILTERS, DEFAULT_SORT, accountLabels, categoryView, findItems, formatSigned, isEditable, monthTitle, monthsOf,
+  DASH, DEFAULT_FILTERS, DEFAULT_SORT, accountLabels, categoryView, findItems, formatSigned, hiddenAccounts, isEditable, mergeRows, monthTitle, monthsOf,
   sumText, toItem, totalsOf, typeLabel,
 } from './operations-model.js';
 
@@ -44,7 +46,7 @@ const SORTS = [['date:-1', 'Сначала новые'], ['date:1', 'Снача�
 const TYPE_FILTERS = [['Expense', 'Расходы'], ['Income', 'Доходы'], ['Transfer', 'Переводы'], ['Refund', 'Возвраты']];
 const cell = (value) => (value == null ? '' : String(value));
 
-export function mountOperationsSection({ root, documentRef = document, windowRef = documentRef?.defaultView ?? null, loadTransactions, editor = null, onChanged = null } = {}) {
+export function mountOperationsSection({ root, documentRef = document, windowRef = documentRef?.defaultView ?? null, loadTransactions, editor = null, onChanged = null, actionsRoot = null } = {}) {
   if (!root || typeof root.replaceChildren !== 'function') throw new TypeError('root обязателен.');
   if (!documentRef || typeof documentRef.createElement !== 'function') throw new TypeError('documentRef обязателен.');
   if (typeof loadTransactions !== 'function') throw new TypeError('loadTransactions должен быть функцией.');
@@ -61,8 +63,9 @@ export function mountOperationsSection({ root, documentRef = document, windowRef
   let destroyed = false;
   let loading = false;
   let items = [];             // все операции, кроме операций отменённых импортов
-  let context = null;         // { categories, events, imports } или null: правка недоступна
+  let context = null;         // { categories, events, imports, accounts } или null: правка недоступна
   let labels = new Map();     // подписи счетов
+  let hidden = new Set();     // скрытые счета: в фильтре их нет
   let found = [];
   let filters = { ...DEFAULT_FILTERS };
   let sort = { ...DEFAULT_SORT };
@@ -80,7 +83,7 @@ export function mountOperationsSection({ root, documentRef = document, windowRef
   const isCurrent = (id) => !destroyed && id === generation;
   const isPhone = () => phone?.matches === true;
   const canEdit = () => Boolean(editor && context);
-  const canPick = (item) => canEdit() && isEditable(item) && !item.archived;
+  const canPick = (item) => canEdit() && isEditable(item) && !item.archived && !isOpening(item.values);
   const isSelecting = () => selecting || selected.size > 0;
   const picked = () => items.filter((item) => selected.has(item.id));
 
@@ -104,10 +107,15 @@ export function mountOperationsSection({ root, documentRef = document, windowRef
 
   const edit = createOperationEditor({
     dialogs, editor, onApplied, focusItem,
-    state: () => ({ items, labels, categories: context?.categories ?? [], events: context?.events ?? [], imports: context?.imports ?? [] }),
+    state: () => ({ items, labels, categories: context?.categories ?? [], events: context?.events ?? [], imports: context?.imports ?? [], accounts: context?.accounts ?? [] }),
     onStale: () => { reload(); },
     onCategories(rows) { if (context) { context.categories = rows; refreshFilters(); render(); } },
   });
+
+  const spendButton = button('secondary', '+ Трата', () => edit.cash.spend({ returnFocus: () => spendButton }));
+  spendButton.setAttribute('aria-label', 'Записать трату наличными');
+  spendButton.hidden = true;
+  actionsRoot?.replaceChildren(spendButton);
 
   // ---- панель поиска и фильтров ----
   const search = make('input', 'field is-wide');
@@ -152,13 +160,14 @@ export function mountOperationsSection({ root, documentRef = document, windowRef
   toolbar.append(search, monthSelect, accountButton, moreButton, startSelect, typeSelect, categorySelect, sortSelect, archivedLabel);
 
   function refreshFilters() {
-    labels = accountLabels(items);
-    for (const key of [...accounts]) if (!labels.has(key)) accounts.delete(key);
+    labels = accountLabels(items, context?.accounts);
+    hidden = hiddenAccounts(context?.accounts);
+    for (const key of [...accounts]) if (!labels.has(key) || hidden.has(key)) accounts.delete(key);
     const months = monthsOf(items);
     if (filters.month && !months.includes(filters.month)) filters.month = '';
     fill(monthSelect, [['', 'Весь период'], ...months.map((month) => [month, monthTitle(month)])], filters.month);
     const known = new Set(TYPE_FILTERS.map(([key]) => key));
-    const others = [...new Set(items.map((item) => item.type))].filter((type) => type !== DASH && !known.has(type));
+    const others = [...new Set(items.map((item) => item.type))].filter((type) => type !== DASH && type !== OPENING_TYPE && !known.has(type));
     if (filters.type && !known.has(filters.type) && !others.includes(filters.type)) filters.type = '';
     fill(typeSelect, [['', 'Все типы'], ...TYPE_FILTERS, ...others.map((type) => [type, typeLabel(type)])], filters.type);
     const categories = (context?.categories ?? []).map((row) => [cell(row.CategoryID), cell(row.Name)]);
@@ -184,7 +193,7 @@ export function mountOperationsSection({ root, documentRef = document, windowRef
   }
 
   function openAccounts() {
-    const rows = [...labels].map(([key, label]) => {
+    const rows = [...labels].filter(([key]) => !hidden.has(key)).map(([key, label]) => {
       const row = make('label', 'check is-option');
       const input = make('input');
       input.type = 'checkbox';
@@ -206,6 +215,16 @@ export function mountOperationsSection({ root, documentRef = document, windowRef
     archivedBox.checked = false;
     refilter();
     search.focus?.();
+  }
+
+  /** Только операции этого счёта; остальные фильтры сброшены. */
+  function showAccount(key) {
+    filters = { ...DEFAULT_FILTERS };
+    accounts.clear();
+    accounts.add(key);
+    for (const node of [search, monthSelect, typeSelect, categorySelect]) node.value = '';
+    archivedBox.checked = false;
+    if (items.length) refilter();
   }
 
   function refilter() {
@@ -298,7 +317,7 @@ export function mountOperationsSection({ root, documentRef = document, windowRef
     category.append(edit.tag(look));
     const label = labels.get(item.accountKey) ?? DASH;
     const account = make('td', missing('operation-account', label), label);
-    account.setAttribute('title', item.account);
+    if (!hidden.has(item.accountKey)) account.setAttribute('title', item.account);
     row.append(make('td', missing('operation-date', item.dateText), item.dateText), desc, category, account, amountNode('td', item));
     if (item.id) rowNodes.set(item.id, { row, box, opener });
     return row;
@@ -427,6 +446,7 @@ export function mountOperationsSection({ root, documentRef = document, windowRef
   }
 
   function render() {
+    spendButton.hidden = !canEdit();
     if (!items.length) return;
     rowNodes.clear();
     sortButtons.clear();
@@ -554,10 +574,12 @@ export function mountOperationsSection({ root, documentRef = document, windowRef
   function onApplied(result) {
     onChanged?.(result);
     if (destroyed || !context) return;
-    const fresh = new Map(result.transactions.map((values) => [cell(values.TransactionID), values]));
     const known = new Set(context.events.map((event) => event.ChangeID));
     context.events.push(...result.events.filter((event) => !known.has(event.ChangeID)));
-    items = items.map((item) => (fresh.has(item.id) ? toItem({ rowNumber: item.rowNumber, values: fresh.get(item.id) }) : item));
+    if (result.accounts) context.accounts = result.accounts;
+    items = mergeRows(items, result.transactions);
+    section.setAttribute('aria-busy', 'false');
+    refreshFilters();
     clearSelection();
     render();
     if (loading) reload(); // список перечитывался во время записи и мог получить прежние строки
@@ -570,6 +592,7 @@ export function mountOperationsSection({ root, documentRef = document, windowRef
     const cancelled = new Set((context?.imports ?? []).filter((entry) => entry.ImportStatus === 'Cancelled').map((entry) => cell(entry.ImportID)));
     // Операции отменённых импортов не показываем совсем; остальные исключённые открывает галочка.
     items = rows.map(toItem).filter((item) => !item.archived || (context && !cancelled.has(cell(item.values.ImportID))));
+    spendButton.hidden = !canEdit();
     if (!items.length) { showEmpty(); return; }
     section.setAttribute('aria-busy', 'false');
     refreshFilters();
@@ -623,9 +646,10 @@ export function mountOperationsSection({ root, documentRef = document, windowRef
     stopPress();
     phone?.removeEventListener?.('change', onLayout);
     dialogs.destroy();
+    spendButton.remove();
     section.remove();
   }
 
   reload();
-  return Object.freeze({ reload, destroy });
+  return Object.freeze({ reload, showAccount, destroy });
 }
