@@ -73,6 +73,8 @@ function describe({ log, transactions, duplicates, changeLog }) {
         status,
         operationCount: confirmed.length,
         archivedCount: own.length - confirmed.length,
+        // QUEUE-16: импорт категорию и комментарий не ставит, значит, они внесены пользователем
+        editedCount: confirmed.filter((row) => text(row.values.CategoryID) || text(row.values.Comment)).length,
         cancelPending,
         canCancel: FINISHED.has(status) && !block,
         block,

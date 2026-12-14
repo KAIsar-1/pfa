@@ -8,6 +8,7 @@ import { fromTransactionRows, toTransactionRows, toImportDuplicateRow, toImportL
 import { SHEET_SCHEMAS, SCHEMA_VERSION } from './sheets-api.js';
 import { parseMinor, NormalizationError } from './normalizer.js';
 import { findDuplicates } from './duplicate-check.js';
+import { isUserExcluded } from './change-history.js';
 
 const newId = () => globalThis.crypto.randomUUID();
 const blank = (value) => value == null || value === '';
@@ -216,6 +217,15 @@ function chooseExternalDuplicates(prepared, existing) {
   const excluded = EXCLUDING_TIERS.flatMap(matchTier);
   const possible = matchTier(POSSIBLE_TIER);
   return { excluded, possible };
+}
+
+/** TransactionID операций, исключённых самим пользователем; операции отменённых импортов не в счёт. */
+async function loadExcludedByUser(sheetsApi, { transactions, logs, importId }) {
+  const cancelled = new Set(logs.filter(({ values }) => values.ImportStatus === 'Cancelled').map(({ values }) => values.ImportID));
+  const archived = transactions.filter(({ values }) => values.Status === 'Archived' && values.ImportID !== importId && !cancelled.has(values.ImportID));
+  if (!archived.length) return new Set(); // обычный случай: лишнего чтения нет
+  const events = (await sheetsApi.readSheet('ChangeLog')).rows.map((row) => row.values);
+  return new Set(archived.filter(({ values }) => isUserExcluded(values, events)).map(({ values }) => values.TransactionID));
 }
 
 async function makeChangeRows(transactions, importId, state, now, existingRows = []) {
@@ -514,7 +524,11 @@ async function commitImportUnlocked({ sheetsApi, preview, fileInfo = {}, now = n
     if (!state.externalDuplicates) {
       // QUEUE-13 (W30): an Archived operation (cancelled import, or excluded as a duplicate) is not in the
       // books, so a new operation is never skipped because of it.
-      const duplicateCandidates = findDuplicates(prepared.drafts, existing.filter((tx) => tx.importId !== prepared.importId && tx.status !== 'Archived'), { importId: prepared.importId, idFactory: newId });
+      // QUEUE-16 (W45): the exception is an operation the user excluded by hand. The same operation in another
+      // statement (exact match only) is not written again, otherwise it would come back into the books.
+      const excludedByUser = await loadExcludedByUser(sheetsApi, { transactions: txRead.rows, logs: priorLogs.rows, importId: prepared.importId });
+      const duplicateCandidates = findDuplicates(prepared.drafts, existing.filter((tx) => tx.importId !== prepared.importId && (tx.status !== 'Archived' || excludedByUser.has(tx.transactionId))), { importId: prepared.importId, idFactory: newId })
+        .filter((record) => record.matchMethod !== POSSIBLE_TIER || !excludedByUser.has(record.existingTransactionId));
       const chosen = chooseExternalDuplicates({ ...prepared, duplicates: duplicateCandidates, userDuplicateDecisions }, existing);
       // externalDuplicates: excluded from writing. possibleDuplicates: written, logged as Pending.
       state.externalDuplicates = chosen.excluded;

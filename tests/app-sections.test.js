@@ -542,7 +542,7 @@ test('сквозной путь: вход -> таблица готова -> «О
   const text = textOf(ctx.root);
   assert.match(text, /Тестовая покупка/);
   assert.match(text, /Тестовое поступление/);
-  assert.match(text, /Всего операций: 2/);
+  assert.match(text, /Найдено операций: 2/);
   assert.equal(ctx.clientCount(), 1, 'проверка таблицы и список операций пользуются одним клиентом');
   assert.equal(server.writes().length, 0);
   assert.ok(server.log.every((entry) => entry.authorization === `Bearer ${TOKEN}`));
@@ -648,14 +648,14 @@ test('W18: «Операции» показывают пару возможных
   assert.match(textOf(card), /Ждут решения: 1/);
   assert.match(textOf(card).replace(/\u00A0/g, " "), /Новая 01\.12\.2026 −1 250,00 ₸ Другое описание/);
   assert.match(textOf(card).replace(/\u00A0/g, " "), /Уже была 01\.12\.2026 −1 250,00 ₸ Тестовая покупка/);
-  assert.match(textOf(ctx.root), /Всего операций: 3/);
+  assert.match(textOf(ctx.root), /Найдено операций: 3/);
   button(ctx.root, 'Дубликат — исключить новую').click();
   await settle();
   const statusCol = SHEET_SCHEMAS.Transactions.indexOf('Status');
   assert.equal(sheet('Transactions')[3][statusCol], 'Archived');
   assert.equal(sheet('ImportDuplicates')[1][SHEET_SCHEMAS.ImportDuplicates.indexOf('Decision')], 'Duplicate');
   assert.equal(card.hidden, true);
-  assert.match(textOf(ctx.root), /Всего операций: 2/);
+  assert.match(textOf(ctx.root), /Найдено операций: 2/);
   assert.doesNotMatch(textOf(ctx.root.find((n) => String(n.className).includes('operations-section'))), /Другое описание/);
   ctx.app.stop();
 });
@@ -672,7 +672,7 @@ test('W18: «Не дубликат» оставляет обе операции 
   assert.equal(sheet('ImportDuplicates')[1][SHEET_SCHEMAS.ImportDuplicates.indexOf('Decision')], 'NotDuplicate');
   assert.equal(JSON.stringify(sheet('Transactions')), before);
   assert.equal(reviewCard(ctx.root).hidden, true);
-  assert.match(textOf(ctx.root), /Всего операций: 3/);
+  assert.match(textOf(ctx.root), /Найдено операций: 3/);
   assert.equal(server.writes().length, 1);
   ctx.app.stop();
 });

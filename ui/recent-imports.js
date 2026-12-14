@@ -4,7 +4,7 @@
  * mountRecentImports({ root, documentRef, loadRecentImports, cancelImport, onCancelled }) -> { reload, destroy }
  *
  * loadRecentImports() -> [{ importId, filename, importDate, periodStart, periodEnd, status, operationCount,
- *   archivedCount, cancelPending, canCancel, block }] (js/import-cancel.js); cancelImport({ importId }) отменяет.
+ *   archivedCount, editedCount, cancelPending, canCancel, block }] (js/import-cancel.js); cancelImport({ importId }) отменяет.
  * Пока импортов нет, блок скрыт. Весь текст выводится через textContent.
  */
 import { parseDate } from './operations-section.js';
@@ -21,7 +21,7 @@ export const RECENT_TEXT = Object.freeze({
   excluded: 'Исключено операций',
   status: Object.freeze({ Completed: 'Завершён', CompletedWithWarnings: 'С предупреждениями', Cancelled: 'Отменён' }),
   cancel: 'Отменить импорт',
-  confirmText: (count) => `Отменить этот импорт? Операций будет исключено: ${count}. Строки в таблице не удаляются.`,
+  confirmText: (count, edited = 0) => `Отменить этот импорт? Операций будет исключено: ${count}.${edited > 0 ? ` Из них с вашей категорией или комментарием: ${edited}. Если загрузить файл заново, их нужно будет поставить снова.` : ''} Строки в таблице не удаляются.`,
   confirmYes: 'Да, отменить импорт',
   confirmNo: 'Не отменять',
   saving: 'Отменяем импорт…',
@@ -103,7 +103,7 @@ export function mountRecentImports({ root, documentRef = document, loadRecentImp
     start.addEventListener('click', () => {
       if (inFlight.has(item.importId)) return;
       const confirmBox = make('div', 'confirm recent-confirm');
-      confirmBox.append(make('p', null, RECENT_TEXT.confirmText(Number(item.operationCount) || 0)));
+      confirmBox.append(make('p', null, RECENT_TEXT.confirmText(Number(item.operationCount) || 0, Number(item.editedCount) || 0)));
       const row = make('div', 'actions');
       const yes = button('primary', RECENT_TEXT.confirmYes);
       const no = button('secondary', RECENT_TEXT.confirmNo);

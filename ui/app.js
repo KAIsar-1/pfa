@@ -266,7 +266,7 @@ export function startApp({
       importSection = safeMount(shell.importSlot, () => mountImport({ root: shell.importSlot, documentRef, ...options }));
     } else if (current === 'operations') {
       if (!operationsSection) {
-        operationsSection = safeMount(shell.operationsSlot, () => mountOperations({ root: shell.operationsSlot, documentRef, loadTransactions: link.loadTransactions, loadPossibleDuplicates: link.loadPossibleDuplicates, resolveDuplicate: link.resolveDuplicate }));
+        operationsSection = safeMount(shell.operationsSlot, () => mountOperations({ root: shell.operationsSlot, documentRef, loadTransactions: link.loadTransactions, loadPossibleDuplicates: link.loadPossibleDuplicates, resolveDuplicate: link.resolveDuplicate, editor: link.editor }));
       } else if (changed) {
         operationsSection.reload(); // после импорта список обновляется при каждом открытии
       }

@@ -691,5 +691,62 @@ export function createSheetsApi({
     return result;
   }
 
-  return Object.freeze({ readSheet, appendRowsBatch, updateRowOptimistic, updateImportLogStatus, cancelImportLog, archiveImportTransactions, updateDuplicateDecision, inspectSpreadsheet, initializeSheets, schemas: SHEET_SCHEMAS, sheetOrder: SHEET_ORDER });
+  // QUEUE-16 (W46): manual edit of several operations in one values.batchUpdate (RAW): only the changed cells
+  // and UpdatedAt. Versions are checked on a read right before the write and the cells are verified after it.
+  // A row that already carries this changedAt and these values is a finished part of a retry and is skipped.
+  // Known window (as W16, W28): rows inserted or deleted by hand between the check and the write.
+  async function updateTransactionsBatch(items, { changedAt } = {}) {
+    if (!Array.isArray(items) || !items.length) throw new SheetsApiError('EMPTY_BATCH', 'Пакет изменений пуст.');
+    if (typeof changedAt !== 'string' || !changedAt) throw new SheetsApiError('INVALID_CHANGES', 'Требуется время изменения.');
+    const headers = SHEET_SCHEMAS.Transactions;
+    const allowed = new Set(['CategoryID', 'Comment', 'Status']);
+    for (const { transactionId, expectedUpdatedAt, changes } of items) {
+      if (typeof transactionId !== 'string' || !transactionId) throw new SheetsApiError('INVALID_KEY', 'Требуется TransactionID.');
+      if (typeof expectedUpdatedAt !== 'string' || !expectedUpdatedAt) throw new SheetsApiError('EXPECTED_VERSION_REQUIRED', 'Требуется expectedUpdatedAt из открытой записи.');
+      const fields = Object.entries(changes ?? {});
+      if (!fields.length || fields.some(([field, value]) => !allowed.has(field) || typeof value !== 'string')) throw new SheetsApiError('INVALID_CHANGES', 'Менять можно только CategoryID, Comment и Status.');
+    }
+    if (new Set(items.map((item) => item.transactionId)).size !== items.length) throw new SheetsApiError('DUPLICATE_KEY', 'Операция указана в пакете дважды.');
+    const isDone = (values, changes) => values.UpdatedAt === changedAt && Object.entries(changes).every(([field, value]) => String(values[field] ?? '') === value);
+    const locate = (sheet, id) => {
+      const found = sheet.rows.filter(({ values }) => String(values.TransactionID ?? '') === id);
+      if (found.length !== 1) throw new SheetsApiError(found.length ? 'DUPLICATE_KEY' : 'ROW_NOT_FOUND', 'TransactionID должен встречаться ровно один раз.');
+      return found[0];
+    };
+    const execute = async () => {
+      const before = await readSheet('Transactions');
+      const data = [];
+      for (const { transactionId, expectedUpdatedAt, changes } of items) {
+        const row = locate(before, transactionId);
+        if (isDone(row.values, changes)) continue;
+        if (row.values.UpdatedAt !== expectedUpdatedAt) throw new SheetsApiError('VERSION_CONFLICT', 'Запись изменилась после открытия. Сохранение остановлено.');
+        for (const [field, value] of Object.entries({ ...changes, UpdatedAt: changedAt })) {
+          data.push({ range: `'Transactions'!${columnName(headers.indexOf(field))}${row.rowNumber}`, majorDimension: 'ROWS', values: [[value]] });
+        }
+      }
+      if (!data.length) return { ok: true, rows: before.rows, recoveredAfterUnknownResult: false };
+      let unknownWriteResult = false;
+      try {
+        await request(`${root}/values:batchUpdate`, { method: 'POST', readOnly: false, body: { valueInputOption: 'RAW', data } });
+      } catch (error) {
+        if (!isUnknownWrite(error)) throw error;
+        unknownWriteResult = true;
+      }
+      let after;
+      try {
+        after = await readSheet('Transactions');
+      } catch {
+        throw new SheetsApiError('UPDATE_VERIFICATION_UNKNOWN', 'Изменения отправлены, но проверить их не удалось. Повторите действие.', { details: { writeOutcome: 'UNKNOWN' } });
+      }
+      if (!items.every(({ transactionId, changes }) => isDone(locate(after, transactionId).values, changes))) {
+        throw new SheetsApiError('POST_WRITE_CONFLICT', 'Контрольное чтение после записи выявило расхождение. Проверьте лист Transactions.');
+      }
+      return { ok: true, rows: after.rows, recoveredAfterUnknownResult: unknownWriteResult };
+    };
+    const result = writeQueue.then(execute, execute);
+    writeQueue = result.then(() => undefined, () => undefined);
+    return result;
+  }
+
+  return Object.freeze({ readSheet, appendRowsBatch, updateRowOptimistic, updateTransactionsBatch, updateImportLogStatus, cancelImportLog, archiveImportTransactions, updateDuplicateDecision, inspectSpreadsheet, initializeSheets, schemas: SHEET_SCHEMAS, sheetOrder: SHEET_ORDER });
 }

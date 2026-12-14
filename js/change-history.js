@@ -1,0 +1,49 @@
+// QUEUE-16: чтение истории правок из листа ChangeLog. Чистые функции, без сети и зависимостей.
+// Событие пишется раньше самой правки, поэтому после сбоя в листе может остаться событие без правки.
+// Цепочка «стало -> было» от текущего значения назад такие события пропускает.
+
+export const EDIT_REASON = Object.freeze({
+  MANUAL: 'USER_EDIT',           // карточка операции или действие с выбранными
+  SIMILAR: 'USER_EDIT_SIMILAR',  // «Изменить и похожие»: категория не считается проставленной вручную
+  EXCLUDE: 'USER_EXCLUDED',
+  RESTORE: 'USER_RESTORED',
+  UNDO: 'USER_UNDO',
+});
+export const EDITABLE_FIELDS = Object.freeze(['CategoryID', 'Comment', 'Status']);
+const text = (value) => (value == null ? '' : String(value));
+
+/** События операции, которые действительно привели к текущему значению поля; новые сверху. */
+export function appliedEvents(values, events) {
+  const id = text(values?.TransactionID);
+  const now = Object.fromEntries(EDITABLE_FIELDS.map((field) => [field, text(values?.[field])]));
+  const result = [];
+  for (let index = events.length - 1; index >= 0; index -= 1) {
+    const event = events[index];
+    const field = event.Field;
+    if (text(event.TransactionID) !== id || !Object.hasOwn(now, field ?? '') || text(event.NewValue) !== now[field]) continue;
+    now[field] = text(event.OldValue);
+    result.push(event);
+  }
+  return result;
+}
+
+/** Категория проставлена самим пользователем, а не вместе с похожими. Отмена возвращает прежний ответ. */
+export function isManualCategory(values, events) {
+  if (!text(values?.CategoryID)) return false;
+  let skip = 0;
+  for (const event of appliedEvents(values, events)) {
+    if (event.Field !== 'CategoryID') continue;
+    if (event.Reason === EDIT_REASON.UNDO) { skip += 1; continue; }
+    if (skip > 0) { skip -= 1; continue; }
+    return event.Reason !== EDIT_REASON.SIMILAR;
+  }
+  return true; // значение вписано в таблицу руками
+}
+
+/** Последнее исключение сделал пользователь: только такую операцию можно вернуть. */
+export function isUserExcluded(values, events) {
+  if (values?.Status !== 'Archived') return false;
+  const last = appliedEvents(values, events).find((event) => event.Field === 'Status');
+  if (!last) return false;
+  return last.Reason === EDIT_REASON.EXCLUDE || (last.Reason === EDIT_REASON.UNDO && text(last.OldValue) === 'Confirmed');
+}

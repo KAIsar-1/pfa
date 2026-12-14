@@ -13,6 +13,8 @@ import { createTableSync } from './table-sync.js';
 import { commitImport as defaultCommitImport } from './import-commit.js';
 import { loadPossibleDuplicates as loadPairs, resolvePossibleDuplicate } from './duplicate-review.js';
 import { loadRecentImports as loadImports, cancelImport as cancelImportRun } from './import-cancel.js';
+import { editTransactions } from './transaction-edit.js';
+import { createCategory, seedCategories } from './categories.js';
 import { resolveConfig, readStoredSpreadsheetId, storeSpreadsheetId } from './spreadsheet-setting.js';
 
 /**
@@ -60,6 +62,18 @@ export function createSheetsLink({
   const loadRecentImports = async () => loadImports(getApi());
   const cancelImport = async ({ importId }) => cancelImportRun({ sheetsApi: getApi(), importId, now: now() });
 
+  // QUEUE-16: правка операций (раздел «Операции»). load — то, что нужно кроме самих операций.
+  const editor = Object.freeze({
+    async load() {
+      const read = async (name) => (await getApi().readSheet(name)).rows.map((row) => row.values);
+      const [categories, events, imports] = await Promise.all([read('Categories'), read('ChangeLog'), read('ImportLog')]);
+      return { categories, events, imports };
+    },
+    edit: async (options) => editTransactions({ ...options, sheetsApi: getApi(), now: options.now ?? now() }),
+    seedCategories: async () => seedCategories(getApi()),
+    createCategory: async (options) => createCategory(getApi(), options),
+  });
+
   // W32: адрес аккаунта для «Продолжить» без выбора аккаунта. Ошибки не пробрасываются.
   async function rememberAccount() {
     if (typeof auth.rememberAccount !== 'function') return false;
@@ -77,5 +91,5 @@ export function createSheetsLink({
     storeLocal: (id) => storeSpreadsheetId(id),
   });
 
-  return Object.freeze({ config, getApi, rememberAccount, tableSync, loadTransactions, onConfirm, loadPossibleDuplicates, resolveDuplicate, loadRecentImports, cancelImport });
+  return Object.freeze({ config, getApi, rememberAccount, tableSync, loadTransactions, onConfirm, loadPossibleDuplicates, resolveDuplicate, loadRecentImports, cancelImport, editor });
 }

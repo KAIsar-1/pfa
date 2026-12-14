@@ -170,15 +170,15 @@ h1{font-size:22px}.card{padding:15px;margin-bottom:12px}.grid,.stack{gap:12px}.l
 .import-picker:not(.drop) .btn{width:100%}
 .banner .btns>*{flex:1 1 auto}
 }
-/* телефон: строки таблиц операций становятся карточками, вбок ничего не прокручивается */
+/* телефон: строки таблицы импорта становятся карточками, вбок ничего не прокручивается */
 @media(max-width:600px){
-:is(.import-table-wrap,.operations-table-box .table-wrap){border:0;border-radius:0;overflow:visible}
-:is(.import-table,.operations-table){display:block;white-space:normal}
-:is(.import-table,.operations-table) thead{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0)}
-:is(.import-table,.operations-table) tbody{display:block}
-:is(.import-table,.operations-table) tbody tr{display:grid;gap:2px 10px;align-items:baseline;padding:11px 0;border-bottom:1px solid var(--line)}
-:is(.import-table,.operations-table) tbody tr:last-child{border-bottom:0}
-:is(.import-table,.operations-table) td{display:block;padding:0;border:0;min-width:0;background:none!important;color:var(--muted);font-size:12px}
+.import-table-wrap{border:0;border-radius:0;overflow:visible}
+.import-table{display:block;white-space:normal}
+.import-table thead{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0)}
+.import-table tbody{display:block}
+.import-table tbody tr{display:grid;gap:2px 10px;align-items:baseline;padding:11px 0;border-bottom:1px solid var(--line)}
+.import-table tbody tr:last-child{border-bottom:0}
+.import-table td{display:block;padding:0;border:0;min-width:0;background:none!important;color:var(--muted);font-size:12px}
 .import-table tbody tr{grid-template:"desc amount" "date type" "status status"/minmax(0,1fr) auto}
 .import-table tr.dup{background:var(--warnbg);margin:0 -8px;padding:11px 8px;border-radius:8px}
 .import-table tr.more{display:none}.import-card:has(.more-input:checked) tr.more{display:grid}

@@ -687,7 +687,8 @@ test('W4: победитель упал до Transactions, проигравши�
   // обе вкладки прочитали журнал (файла там ещё нет) и только потом регистрируются
   const beforeAppend = { ImportLog: async () => { registered += 1; if (registered === 2) bothRegistered.open(); await bothRegistered.wait(); } };
   const tabA = tabOf(api, { beforeAppend: { ...beforeAppend, Transactions: async () => { throw Object.assign(new Error('сеть'), { code: 'NETWORK_TIMEOUT_OR_ERROR' }); } } });
-  const tabB = tabOf(api, { beforeAppend });
+  // вкладка B дописывает свою строку после A: победителя определяет порядок строк, он не должен зависеть от скорости
+  const tabB = tabOf(api, { beforeAppend: { ImportLog: async () => { await beforeAppend.ImportLog(); while (api.data.ImportLog.length === 0) await new Promise((resolve) => setImmediate(resolve)); } } });
   const [ra, rb] = await Promise.allSettled([
     commitImport({ sheetsApi: tabA, preview: await preview([row()], 'w4-crash'), fileInfo, now: W4_NOW }),
     commitImport({ sheetsApi: tabB, preview: await preview([row()], 'w4-lose'), fileInfo, now: W4_NOW }),
@@ -1667,4 +1668,46 @@ test('W30: операции отменённого импорта не дела�
   const result = await commitImport({ sheetsApi: api, preview: overlap, fileInfo: { ...fileInfo, hash: 'c'.repeat(64) }, now: new Date('2026-12-09T11:00:00Z') });
   assert.equal(result.importedCount, 3);
   assert.equal(result.duplicateCount, 0);
+});
+
+// QUEUE-16 (W45): операция, исключённая самим пользователем, не возвращается с другой выпиской.
+const excludeByUser = (api, index) => {
+  const tx = api.data.Transactions[index];
+  tx.Status = 'Archived';
+  api.data.ChangeLog.push({ ChangeID: `ex-${index}`, ChangeGroupID: 'g', TransactionID: tx.TransactionID, Field: 'Status', OldValue: 'Confirmed', NewValue: 'Archived', ChangeType: 'Update', Reason: 'USER_EXCLUDED' });
+};
+const otherFile = { ...fileInfo, hash: 'c'.repeat(64) };
+
+test('W45: исключённая вручную операция из другой выписки не записывается заново, остальные записываются', async () => {
+  const api = memorySheets();
+  await commitImport({ sheetsApi: api, preview: await preview([row(), row({ amount: '50,00' })], 'w45-a'), fileInfo, now: W4_NOW });
+  excludeByUser(api, 0);
+  const result = await commitImport({ sheetsApi: api, preview: await preview([row(), row({ amount: '70,00' })], 'w45-b'), fileInfo: otherFile, now: W4_NOW });
+  assert.deepEqual([result.importedCount, result.duplicateCount], [1, 1]);
+  assert.deepEqual(api.data.Transactions.filter((tx) => tx.ImportID === 'w45-b').map((tx) => tx.Amount), [7000]);
+});
+
+test('W45: две одинаковые операции, одна исключена — повторная выписка не добавляет ни одной', async () => {
+  const api = memorySheets();
+  await commitImport({ sheetsApi: api, preview: await preview([row(), row()], 'w45-a'), fileInfo, now: W4_NOW });
+  excludeByUser(api, 0);
+  const result = await commitImport({ sheetsApi: api, preview: await preview([row(), row()], 'w45-b'), fileInfo: otherFile, now: W4_NOW });
+  assert.deepEqual([result.importedCount, result.duplicateCount], [0, 2]);
+});
+
+test('W45: та же сумма и дата, другое описание — операция записывается и не считается парой исключённой', async () => {
+  const api = memorySheets();
+  await commitImport({ sheetsApi: api, preview: await preview([row()], 'w45-a'), fileInfo, now: W4_NOW });
+  excludeByUser(api, 0);
+  const result = await commitImport({ sheetsApi: api, preview: await preview([row({ description: 'Другое место' })], 'w45-b'), fileInfo: otherFile, now: W4_NOW });
+  assert.deepEqual([result.importedCount, result.duplicateCount, result.possibleDuplicateCount], [1, 0, 0]);
+});
+
+test('W45: импорт с исключённой операцией отменён — файл загружается заново целиком', async () => {
+  const api = memorySheets();
+  await commitImport({ sheetsApi: api, preview: await preview([row()], 'w45-a'), fileInfo, now: W4_NOW });
+  excludeByUser(api, 0);
+  api.data.ImportLog[0].ImportStatus = 'Cancelled';
+  const result = await commitImport({ sheetsApi: api, preview: await preview([row()], 'w45-b'), fileInfo, now: W4_NOW });
+  assert.equal(result.importedCount, 1);
 });

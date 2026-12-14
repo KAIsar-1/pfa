@@ -16,7 +16,8 @@ const findAll = (node, predicate, acc = []) => {
   return acc;
 };
 const byClass = (node, name) => findAll(node, (n) => hasClass(n, name));
-const buttons = (node) => findAll(node, (n) => n.tagName === 'button');
+// кнопки сообщения (загрузка, ошибка, пусто); панель фильтров и заголовки таблицы не в счёт
+const buttons = (node) => byClass(node, 'operations-state').flatMap((box) => findAll(box, (n) => n.tagName === 'button'));
 const deferred = () => {
   let resolve; let reject;
   const promise = new Promise((res, rej) => { resolve = res; reject = rej; });
@@ -73,7 +74,7 @@ test('список: дата дд.мм.гггг, описание, сумма, �
     description: 'Тестовый магазин',
     type: 'Purchase',
   }]);
-  assert.equal(countText(root), 'Всего операций: 1');
+  assert.equal(countText(root), 'Найдено операций: 1');
   assert.equal(stateOf(root), null);
 });
 
@@ -125,7 +126,7 @@ test('пусто: rows = [] показывает пустое состояние
   await tick();
   assert.match(textOf(stateOf(root)), /Операций пока нет/);
   assert.equal(itemsOf(root).length, 0);
-  assert.equal(countText(root), 'Всего операций: 0');
+  assert.equal(countText(root), 'Найдено операций: 0');
 });
 
 test('ошибка: показывает сообщение и «Повторить», повтор загружает список', async () => {
@@ -193,7 +194,7 @@ test('мусорные строки не роняют страницу и пок
   for (const item of items) {
     assert.deepEqual(item, { date: DASH, amount: DASH, description: DASH, type: DASH });
   }
-  assert.equal(countText(root), 'Всего операций: 7');
+  assert.equal(countText(root), 'Найдено операций: 7');
 });
 
 test('пустые значения полей показываются как «—»', async () => {
@@ -284,7 +285,7 @@ test('текст выводится как есть: разметка в опи�
   const [item] = itemsOf(root);
   assert.equal(item.description, hostile);
   assert.equal(item.type, '<script>1</script>');
-  assert.equal(findAll(root, (n) => ['img', 'b', 'script'].includes(n.tagName)).length, 0);
+  assert.equal(findAll(byClass(root, 'operations-body')[0], (n) => ['img', 'b', 'script'].includes(n.tagName)).length, 0);
 });
 
 test('destroy(): удаляет раздел, поздний ответ ничего не рисует', async () => {
@@ -344,7 +345,7 @@ test('reload(): медленный старый ответ не перезапи
   await tick();
   await reloading;
   assert.deepEqual(itemsOf(root).map((i) => i.description), ['Новый ответ']);
-  assert.equal(countText(root), 'Всего операций: 1');
+  assert.equal(countText(root), 'Найдено операций: 1');
 });
 
 test('reload(): старый ответ, пришедший первым, не снимает состояние загрузки нового запроса', async () => {
@@ -398,11 +399,11 @@ test('reload() из состояния списка обновляет данн�
   const data = [ok(tx(2, { Description: 'до' })), ok(tx(2, { Description: 'после' }), tx(3, { Description: 'ещё одна' }))];
   const { root, api } = mount(async () => data.shift());
   await tick();
-  assert.equal(countText(root), 'Всего операций: 1');
+  assert.equal(countText(root), 'Найдено операций: 1');
   const reloading = api.reload();
   assert.equal(countText(root), null);
   await reloading;
-  assert.equal(countText(root), 'Всего операций: 2');
+  assert.equal(countText(root), 'Найдено операций: 2');
   assert.equal(itemsOf(root).length, 2);
 });
 
@@ -433,43 +434,36 @@ test('css/operations.css: перенос длинных слов и нет фи�
 
 // ---- U1: шапка, таблица и подвал по макету пары А ----
 
-test('в карточке только счётчик, список и пояснение: заголовок «Операции» — h1 страницы', async () => {
+test('заголовок «Операции» в разделе не повторяется: это h1 страницы; итог объявляется диктору', async () => {
   const { root, api } = mount(async () => ok(tx(2)));
   await tick();
   assert.equal(byClass(root, 'operations-section')[0].attrs['aria-label'], 'Операции');
   assert.equal(root.find((n) => n.tagName === 'h2' && n.textContent === 'Операции'), null);
-  assert.equal(byClass(root, 'eyebrow').length, 0);
-  assert.equal(textOf(byClass(root, 'operations-count')[0]), 'Всего операций: 1');
-  assert.equal(textOf(byClass(root, 'operations-footnote')[0]), 'Здесь операции, записанные в таблицу. Исключённые дубликаты и отменённые импорты в список не входят.');
+  const count = byClass(root, 'operations-count')[0];
+  assert.equal(count.attrs.role, 'status');
+  assert.equal(textOf(count), 'Найдено операций: 1');
   api.destroy();
 });
 
-test('U1: таблица — region с подписью, caption, колонки «Дата, Банк, Счёт, Описание, Тип, Сумма», подсказка про прокрутку', async () => {
-  const { root, api } = mount(async () => ok(tx(2, { Bank: 'Kaspi', AccountID: 'acc-test', Type: 'Expense' })));
+test('таблица: caption, колонки «Дата, Описание, Категория, Счёт, Сумма» с кнопками сортировки', async () => {
+  const { root, api } = mount(async () => ok(tx(2, { Bank: 'Kaspi', AccountID: 'KZ12TEST4417', Type: 'Expense' })));
   await tick();
-  const region = byClass(root, 'table-wrap')[0];
-  assert.equal(region.attrs.role, 'region');
-  assert.equal(region.attrs.tabindex, '0');
-  assert.equal(region.attrs['aria-label'], 'Подтверждённые операции');
-  const table = region.find((n) => n.tagName === 'table');
-  const caption = table.find((n) => n.tagName === 'caption');
-  assert.equal(textOf(caption), 'Подтверждённые операции');
-  assert.ok(hasClass(caption, 'sr-only'));
+  const table = root.find((n) => n.tagName === 'table');
+  assert.ok(hasClass(table.find((n) => n.tagName === 'caption'), 'sr-only'));
   const heads = findAll(table, (n) => n.tagName === 'th');
-  assert.deepEqual(heads.map(textOf), ['Дата', 'Банк', 'Счёт', 'Описание', 'Тип', 'Сумма']);
+  assert.deepEqual(heads.map(textOf), ['Дата', 'Описание', 'Категория', 'Счёт', 'Сумма']);
   assert.ok(heads.every((th) => th.attrs.scope === 'col'));
+  assert.deepEqual(heads.map((th) => th.attrs['aria-sort'] ?? null), ['descending', null, null, null, null]);
   const [row] = byClass(root, 'operation-item');
-  assert.equal(row.tagName, 'tr');
-  assert.deepEqual(row.children.map(textOf), ['10.03.2026', 'Kaspi', 'acc-test', 'Тестовый магазин', 'Расход', `${MINUS}1${NBSP}250,50${NBSP}₸`]);
-  assert.equal(textOf(byClass(root, 'scroll-hint')[0]), 'Таблицу можно прокрутить вправо.');
+  assert.deepEqual(row.children.map(textOf), ['10.03.2026', 'Тестовый магазин', 'Расход', 'Kaspi ·· 4417', `${MINUS}1${NBSP}250,50${NBSP}₸`]);
   api.destroy();
 });
 
-test('U1: банк и счёт — пусто даёт «—»; счёт из одних цифр, пришедший числом, показывается как есть', async () => {
+test('счёт — пусто даёт «—»; номер из одних цифр, пришедший числом, сокращается до 4 последних', async () => {
   const { root, api } = mount(async () => ok(tx(2, { Bank: '  ', AccountID: 12345 }), tx(3, { Bank: undefined, AccountID: '' })));
   await tick();
-  const cells = byClass(root, 'operation-item').map((row) => [textOf(byClass(row, 'operation-bank')[0]), textOf(byClass(row, 'operation-account')[0])]);
-  assert.deepEqual(cells, [[DASH, DASH], [DASH, '12345']]);
-  assert.ok(hasClass(byClass(root, 'operation-bank')[0], 'is-missing'));
+  const cells = byClass(root, 'operation-account').map(textOf);
+  assert.deepEqual(cells, [DASH, `${DASH} ·· 2345`]);
+  assert.ok(hasClass(byClass(root, 'operation-account')[0], 'is-missing'));
   api.destroy();
 });
