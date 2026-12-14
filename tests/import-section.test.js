@@ -28,6 +28,10 @@ class FakeElement {
     return child;
   }
 
+  append(...nodes) {
+    for (const node of nodes) this.appendChild(node);
+  }
+
   removeChild(child) {
     const index = this.children.indexOf(child);
 
@@ -254,18 +258,19 @@ test(
     );
 
     assert.equal(
-      findButton(root, 'Подтвердить всю пачку').disabled,
+      findButton(root, 'Записать в таблицу').disabled,
       true
     );
 
     assert.equal(
-      findButton(root, 'Сохранить черновик').disabled,
-      true
+      findButton(root, 'Сохранить черновик'),
+      null,
+      'неработающих кнопок на экране нет'
     );
 
     assert.match(
       root.textContentDeep,
-      /Импорт операций/
+      /Перетащите PDF сюда/
     );
 
     api.destroy();
@@ -367,13 +372,14 @@ test(
     );
 
     assert.equal(
-      findButton(root, 'Подтвердить всю пачку').disabled,
+      findButton(root, 'Записать в таблицу').disabled,
       true
     );
 
     assert.equal(
-      findButton(root, 'Сохранить черновик').disabled,
-      true
+      findButton(root, 'Сохранить черновик'),
+      null,
+      'неработающих кнопок на экране нет'
     );
 
     api.destroy();
@@ -544,7 +550,7 @@ test('enables confirmation only with callback and passed reconciliation', async 
   });
 
   await chooseSyntheticFile(root);
-  assert.equal(findButton(root, 'Подтвердить всю пачку').disabled, true);
+  assert.equal(findButton(root, 'Записать в таблицу').disabled, true);
   api.destroy();
 });
 
@@ -568,7 +574,7 @@ test('confirms the whole batch and displays confirmed result', async () => {
   });
 
   await chooseSyntheticFile(root);
-  const button = findButton(root, 'Подтвердить всю пачку');
+  const button = findButton(root, 'Записать в таблицу');
   assert.equal(button.disabled, false);
   button.dispatch('click');
   await new Promise(resolve => setImmediate(resolve));
@@ -596,10 +602,10 @@ test('locks confirmation while write is pending and unlocks only after partial e
   });
 
   await chooseSyntheticFile(root);
-  const button = findButton(root, 'Подтвердить всю пачку');
+  const button = findButton(root, 'Записать в таблицу');
   button.dispatch('click');
   assert.equal(button.disabled, true);
-  assert.match(button.textContent, /Импорт выполняется/);
+  assert.match(button.textContent, /Записываем…/);
 
   const error = Object.assign(new Error('synthetic partial failure'), {
     code: 'PARTIAL'
@@ -625,7 +631,7 @@ test('unknown write result is blocked pending reconciliation', async () => {
   });
 
   await chooseSyntheticFile(root);
-  const button = findButton(root, 'Подтвердить всю пачку');
+  const button = findButton(root, 'Записать в таблицу');
   button.dispatch('click');
   await new Promise(resolve => setImmediate(resolve));
 
@@ -649,7 +655,7 @@ test('blocks automatic confirmation when reconciliation has rejected rows', asyn
   });
 
   await chooseSyntheticFile(root);
-  assert.equal(findButton(root, 'Подтвердить всю пачку').disabled, true);
+  assert.equal(findButton(root, 'Записать в таблицу').disabled, true);
   api.destroy();
 });
 
@@ -689,7 +695,7 @@ test('shows warning completion without claiming a clean success', async () => {
   });
 
   await chooseSyntheticFile(root);
-  findButton(root, 'Подтвердить всю пачку').dispatch('click');
+  findButton(root, 'Записать в таблицу').dispatch('click');
   await new Promise(resolve => setImmediate(resolve));
 
   assert.match(root.textContentDeep, /Импорт завершён с предупреждениями/);
@@ -711,7 +717,7 @@ test('does not enable confirmation if PDF hash is missing', async () => {
   });
 
   await chooseSyntheticFile(root);
-  assert.equal(findButton(root, 'Подтвердить всю пачку').disabled, true);
+  assert.equal(findButton(root, 'Записать в таблицу').disabled, true);
   assert.match(root.textContentDeep, /хеш PDF не получен/);
   api.destroy();
 });
@@ -729,7 +735,7 @@ test('conflict error blocks blind retry', async () => {
   });
 
   await chooseSyntheticFile(root);
-  const button = findButton(root, 'Подтвердить всю пачку');
+  const button = findButton(root, 'Записать в таблицу');
   button.dispatch('click');
   await new Promise(resolve => setImmediate(resolve));
 
@@ -753,7 +759,7 @@ async function confirmWith(onConfirm, previewOverrides = {}) {
     buildPreview: () => passingPreview(previewOverrides)
   });
   await chooseSyntheticFile(root);
-  const button = findButton(root, 'Подтвердить всю пачку');
+  const button = findButton(root, 'Записать в таблицу');
   button.dispatch('click');
   await new Promise(resolve => setImmediate(resolve));
   return { root, api, button };
@@ -766,7 +772,7 @@ const failWith = (code, extra = {}) => async () => {
 test('M2: recoverable true разрешает повтор даже для CONFLICT', async () => {
   const { root, api, button } = await confirmWith(failWith('CONFLICT', { recoverable: true }));
   assert.equal(button.disabled, false);
-  assert.equal(button.textContent, 'Повторить подтверждение');
+  assert.equal(button.textContent, 'Повторить запись');
   assert.match(root.textContentDeep, /Обнаружен конфликт данных/);
   api.destroy();
 });
@@ -875,7 +881,7 @@ test('M2: расхождение остатка блокирует подтве�
     })
   });
   await chooseSyntheticFile(root);
-  assert.equal(findButton(root, 'Подтвердить всю пачку').disabled, true);
+  assert.equal(findButton(root, 'Записать в таблицу').disabled, true);
   assert.doesNotMatch(root.textContentDeep, /Freedom/);
   assert.match(root.textContentDeep, /Расчётный остаток не совпадает/);
   api.destroy();
@@ -912,24 +918,58 @@ async function mountWith(preview, extra = {}) {
   return { root, api };
 }
 
-test('U1: до выбора файла — карточка «Файл не выбран / PDF не выбран», без фразы, что данные не записываются', () => {
+test('до выбора файла — место для PDF и шаг «Файл»; правая карточка с записью скрыта', () => {
   const { root, documentRef } = fixture();
   const api = mountImportSection({ root, documentRef });
-  const [card] = byClassName(root, 'st');
-  assert.equal(byClassName(card, 'tag')[0].textContent, 'Файл не выбран');
-  assert.equal(byTag(card, 'h3')[0].textContent, 'PDF не выбран');
-  assert.match(card.textContentDeep, /Выберите PDF-выписку Kaspi Gold\. Нужен текстовый PDF, не скан\./);
-  assert.doesNotMatch(root.textContentDeep, /не записываются в таблицу|Ожидается PDF-файл/);
+  const [picker] = byClassName(root, 'import-picker');
+  assert.ok(picker.className.includes('drop'));
+  assert.match(picker.textContentDeep, /Перетащите PDF сюда.*Kaspi Gold: текстовый PDF, не скан\..*Выбрать PDF/);
+  assert.equal(byClassName(root, 'import-write')[0].hidden, true);
+  assert.deepEqual(byTag(root, 'li').map(li => [li.textContentDeep, li.getAttribute('aria-current')]), [['1Файл', 'step'], ['2Проверка', 'false'], ['3Запись', 'false']]);
   api.destroy();
 });
 
-test('U1: сводка — «Файл», «Период» в ДД.ММ.ГГГГ, одно уведомление «Предпросмотр готов», итоги со знаками', async () => {
+test('после разбора: шаг «Проверка», плашка, карточка записи видна, выбор файла сжат; новый файл прячет прежний разбор', async () => {
+  const { root, api } = await mountWith(passingPreview());
+  const step = () => byTag(root, 'li').find(li => li.getAttribute('aria-current') === 'step')?.textContentDeep;
+  assert.equal(step(), '2Проверка');
+  assert.equal(byClassName(root, 'import-write')[0].hidden, false);
+  assert.ok(!byClassName(root, 'import-picker')[0].className.includes('drop'));
+  assert.ok(byClassName(root, 'pill').some(node => node.textContent === 'Прочитана' && !node.hidden));
+  const input = root.find(node => node.tagName === 'INPUT');
+  input.dispatch('change', { target: { files: [{ name: 'next.pdf', size: 1 }] } });
+  assert.equal(byClassName(root, 'import-write')[0].hidden, true);
+  assert.equal(byTag(root, 'table').length, 0);
+  assert.equal(step(), '1Файл');
+  api.destroy();
+});
+
+test('перетаскивание PDF запускает тот же разбор; переход браузера к файлу отменён', async () => {
+  const { root, documentRef } = fixture();
+  const read = [];
+  const api = mountImportSection({ root, documentRef, readPdf: async (file) => { read.push(file.name); return { pages: [], fileHash: 'hash' }; }, buildPreview: () => passingPreview() });
+  const [picker] = byClassName(root, 'import-picker');
+  let prevented = 0;
+  const preventDefault = () => { prevented += 1; };
+  picker.dispatch('dragover', { preventDefault });
+  assert.ok(picker.className.includes('is-over'));
+  picker.dispatch('drop', { preventDefault, dataTransfer: { files: [{ name: 'synthetic.pdf', size: 1 }] } });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(prevented, 2);
+  assert.ok(!picker.className.includes('is-over'));
+  assert.deepEqual(read, ['synthetic.pdf']);
+  assert.match(root.textContentDeep, /Предпросмотр готов/);
+  api.destroy();
+});
+
+test('U1: сводка — имя файла у кнопки, «Период» в ДД.ММ.ГГГГ, одно уведомление «Предпросмотр готов», итоги со знаками', async () => {
   const preview = passingPreview({
     report: { canAutoComplete: true, checks: [], totals: { credit: 25000, debit: 12500, calculatedClosing: 0, balanceMismatch: false } }
   });
   const { root, api } = await mountWith(preview);
   const kv = byClassName(byClassName(root, 'import-summary')[0], 'kv').map(node => node.textContentDeep);
-  assert.deepEqual(kv, ['Файлsynthetic.pdf', 'Период01.11.2026 — 30.11.2026']);
+  assert.deepEqual(kv, ['Период01.11.2026 — 30.11.2026']);
+  assert.match(byClassName(root, 'import-file-meta')[0].textContent, /^synthetic\.pdf · /);
   const notices = byClassName(root, 'import-checks');
   assert.equal(notices.length, 1);
   assert.equal(notices[0].className, 'notice import-checks');
@@ -947,7 +987,7 @@ test('U1: пачка не готова — уведомление .notice.warnin
   const { root, api } = await mountWith(previewData, {});
   const [notice] = byClassName(root, 'import-checks');
   assert.equal(notice.className, 'notice warning import-checks');
-  assert.match(notice.textContentDeep, /Пачка не готова к подтверждению\./);
+  assert.match(notice.textContentDeep, /Выписку пока нельзя записать/);
   assert.match(notice.textContentDeep, /Расчётный остаток не совпадает с остатком в выписке\./);
   assert.match(notice.textContentDeep, /Есть строка, требующая проверки\./);
   api.destroy();
@@ -1026,7 +1066,7 @@ test('U1: 5 строк и меньше — без сворачивания', asy
   api.destroy();
 });
 
-test('U1: блок «Подтверждение импорта» — счётчики пачки, абзац и кнопки «Подтвердить всю пачку», «Сохранить черновик» внутри .confirm', async () => {
+test('блок «Запись в таблицу» — счётчики, пояснение и одна кнопка внутри .confirm', async () => {
   const { root, documentRef } = fixture();
   const api = mountImportSection({
     root,
@@ -1037,21 +1077,20 @@ test('U1: блок «Подтверждение импорта» — счётч�
     formatMinor: value => value + ' ₸'
   });
   const [box] = byClassName(root, 'confirm');
-  assert.equal(byTag(box, 'h3')[0].textContent, 'Подтверждение импорта');
+  assert.equal(byTag(box, 'h3')[0].textContent, 'Запись в таблицу');
   const counts = () => byClassName(box, 'kv').map(node => node.textContentDeep);
-  assert.deepEqual(counts(), ['Операций в пачке—', 'Из них возможных дубликатов—', 'Предупреждений—']);
-  assert.match(box.textContentDeep, /Подтверждается вся пачка целиком\. Подтверждать строки по одной не нужно, выбрать только часть строк нельзя\./);
+  assert.deepEqual(counts(), ['Операций в выписке—', 'Похожи на другую операцию выписки—', 'Предупреждений—']);
+  assert.match(box.textContentDeep, /Выписка записывается целиком\. Операции, которые уже есть в таблице, приложение пропустит\./);
   const buttons = byTag(byClassName(box, 'actions')[0], 'button').map(button => button.textContent);
-  assert.deepEqual(buttons, ['Подтвердить всю пачку', 'Сохранить черновик']);
-  assert.equal(findButton(root, 'Сохранить черновик').disabled, true);
+  assert.deepEqual(buttons, ['Записать в таблицу']);
   await chooseSyntheticFile(root);
   // в previewData: 2 операции, 1 дубликат; вторая строка — дубликат, «Требует внимания» без дубликата нет
-  assert.deepEqual(counts(), ['Операций в пачке2', 'Из них возможных дубликатов1', 'Предупреждений1']);
+  assert.deepEqual(counts(), ['Операций в выписке2', 'Похожи на другую операцию выписки1', 'Предупреждений1']);
   assert.doesNotMatch(root.textContentDeep, /Save draft|Подтвердить импорт/);
   api.destroy();
 });
 
-test('U1: результат записи — карточка сразу под кнопками; «Запись завершена» и ссылка «К подтверждённым операциям» на #operations', async () => {
+test('U1: результат записи — карточка сразу под кнопками; «Запись завершена» и ссылка «Открыть операции» на #operations', async () => {
   let finish;
   const { root, api, button } = await confirmWith(() => new Promise(resolve => { finish = resolve; }));
   const [box] = byClassName(root, 'confirm');
@@ -1068,7 +1107,7 @@ test('U1: результат записи — карточка сразу под
   assert.equal(byTag(result, 'h3')[0].textContent, 'Запись завершена');
   assert.match(result.textContentDeep, /Импорт завершён: добавлено 1 операций/);
   const [link] = byTag(result, 'a');
-  assert.equal(link.textContent, 'К подтверждённым операциям');
+  assert.equal(link.textContent, 'Открыть операции');
   assert.equal(link.getAttribute('href'), '#operations');
   api.destroy();
 });
@@ -1105,7 +1144,7 @@ test('U1: новый файл очищает результат записи и 
   api.destroy();
 });
 
-test('U1: ошибка чтения файла — карточка макета с «Выбрать другой PDF»; уточнение только для кодов PdfReadError', async () => {
+test('U1: ошибка чтения файла — карточка ошибки и снова место для файла; уточнение только для кодов PdfReadError', async () => {
   const { root, documentRef } = fixture();
   const api = mountImportSection({
     root,
@@ -1120,13 +1159,9 @@ test('U1: ошибка чтения файла — карточка макета
   assert.equal(byTag(card, 'h3')[0].textContent, 'Не удалось прочитать файл');
   assert.match(card.textContentDeep, /Файл пуст, не поддерживается, защищён паролем или является сканом\. Выберите текстовый PDF без пароля\./);
   assert.match(card.textContentDeep, /Снимите защиту/);
-  const again = findButton(card, 'Выбрать другой PDF');
-  assert.equal(again.type, 'button', 'кнопка, доступная с клавиатуры');
+  assert.ok(byClassName(root, 'import-picker')[0].className.includes('drop'));
+  assert.equal(byClassName(root, 'import-write')[0].hidden, true);
   const input = root.find(node => node.tagName === 'INPUT');
-  let opened = 0;
-  input.click = () => { opened += 1; };
-  again.dispatch('click');
-  assert.equal(opened, 1, 'открывает тот же выбор файла');
   assert.equal(input.id, 'import-pdf-file');
   api.destroy();
 

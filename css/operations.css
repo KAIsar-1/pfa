@@ -1,85 +1,38 @@
-/* PFA — Operations section (минимальный список подтверждённых операций).
-   Использует переменные и классы (.card, .st, .btns, .section-head, .eyebrow, .pill, .tw, .table-wrap,
-   .scroll-hint) из css/app.css. Подключать после него. Прокрутку таблицы даёт .table-wrap из app.css. */
-
-.operations-section {
-  min-width: 0;
-}
-
-.operations-head {
-  margin-bottom: 12px;
-}
-
-.operations-titles {
-  min-width: 0;
-}
-
-.operations-title {
-  margin: 0;
-  font-size: 19px;
-}
-
-.operations-subtitle {
-  margin: 4px 0 0;
-}
-
-.operations-count {
-  margin: 4px 0 0;
-  color: var(--muted);
-  font-size: 13px;
-}
-
-.operations-count[hidden] {
-  display: none;
-}
-
-.operations-body {
-  min-width: 0;
-}
-
-.operations-footnote {
-  margin: 12px 0 0;
-}
-
-.operations-table td {
-  vertical-align: top;
-}
-
-.operation-desc {
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-
-.operation-amount {
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
-  text-align: right;
-  white-space: nowrap;
-}
-
-.operation-amount.is-credit {
-  color: var(--good);
-}
-
-.operations-table .is-missing {
-  color: var(--muted);
-  font-weight: 400;
-}
+/* PFA — раздел «Операции», блок возможных дубликатов и «Последние импорты».
+   Общие классы и цвета — в css/app.css, подключать после него. */
+.operations-section{min-width:0}
+.operations-count{margin:0 0 12px;color:var(--muted)}
+.operations-footnote{margin:12px 0 0}
+.operations-table .operation-desc{white-space:normal;overflow-wrap:anywhere;font-weight:600}
+.operations-table .operation-amount,.operations-table th:last-child{text-align:right}
+.operation-amount{font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap}
+.operation-amount.is-credit{color:var(--good)}
+.operations-table .is-missing{color:var(--muted);font-weight:400}
+.scroll-hint{display:none}
 
 /* W18: возможные дубликаты над списком операций */
 .duplicates-list{display:grid;gap:10px;margin-top:12px}
-.duplicate-item{display:grid;gap:6px}
 .duplicate-tx{display:flex;flex-wrap:wrap;gap:4px 12px;align-items:baseline}
 .duplicate-label{font-weight:600;min-width:72px}
 .duplicate-amount{font-variant-numeric:tabular-nums;white-space:nowrap}
 .duplicate-desc{overflow-wrap:anywhere}
 .duplicate-desc.is-missing{color:var(--muted)}
-.duplicate-item .btns{margin-top:4px}
-.duplicates-hint{margin-top:10px}
-@media(max-width:600px){.duplicate-item .btns button{width:100%}}
-/* QUEUE-13 (W31): «Последние импорты» в разделе «Импорт». */
-.recent-list{display:grid;gap:10px;margin-top:12px}
+.duplicates-hint{margin:10px 0 0}
+
+/* QUEUE-13 (W31): «Последние импорты» в разделе «Импорт»: строки списка, а не вложенные карточки */
+.recent-list{display:grid}
+.recent-item:not(.err){border:0;border-bottom:1px solid var(--line);border-radius:0;padding:14px 0;background:none}
+.recent-item:last-child{border-bottom:0;padding-bottom:0}
 .recent-name{flex-wrap:wrap;overflow-wrap:anywhere}
-.recent-item .btns{margin-top:4px}
 .recent-confirm{margin:4px 0 0;width:100%}
-@media(max-width:600px){.recent-item .btns button{width:100%}}
+
+@media(max-width:600px){
+.duplicate-item .btns button,.recent-item .btns button{width:100%}
+.operations-table tbody tr{grid-template:"desc desc desc amount" "date bank account type"/auto auto minmax(0,1fr) auto}
+.operations-table .operation-desc{grid-area:desc;color:var(--text);font-size:14px}
+.operations-table .operation-amount{grid-area:amount;color:var(--text);font-size:14px}
+.operations-table .operation-amount.is-credit{color:var(--good)}
+.operations-table .operation-date{grid-area:date}.operations-table .operation-bank{grid-area:bank}
+.operations-table .operation-account{grid-area:account;overflow-wrap:anywhere}
+.operations-table .operation-type{grid-area:type;text-align:right}
+}

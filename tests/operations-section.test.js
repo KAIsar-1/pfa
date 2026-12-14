@@ -433,18 +433,14 @@ test('css/operations.css: перенос длинных слов и нет фи�
 
 // ---- U1: шапка, таблица и подвал по макету пары А ----
 
-test('U1: шапка — «06 / СПИСОК V1.0», h2 «Операции», подзаголовок и плашка «Только подтверждённые»; подвал из макета', async () => {
+test('в карточке только счётчик, список и пояснение: заголовок «Операции» — h1 страницы', async () => {
   const { root, api } = mount(async () => ok(tx(2)));
   await tick();
-  const head = byClass(root, 'operations-head')[0];
-  assert.ok(hasClass(head, 'section-head'));
-  assert.equal(textOf(byClass(head, 'eyebrow')[0]), '06 / СПИСОК V1.0');
-  assert.equal(textOf(head.find((n) => n.tagName === 'h2')), 'Операции');
-  assert.equal(textOf(byClass(head, 'operations-subtitle')[0]), 'Минимальный список подтверждённых операций');
-  const pill = byClass(head, 'pill')[0];
-  assert.ok(hasClass(pill, 'good'));
-  assert.equal(textOf(pill), 'Только подтверждённые');
-  assert.equal(textOf(byClass(root, 'operations-footnote')[0]), 'Здесь только подтверждённые операции. Черновики и строки предпросмотра в список не попадают.');
+  assert.equal(byClass(root, 'operations-section')[0].attrs['aria-label'], 'Операции');
+  assert.equal(root.find((n) => n.tagName === 'h2' && n.textContent === 'Операции'), null);
+  assert.equal(byClass(root, 'eyebrow').length, 0);
+  assert.equal(textOf(byClass(root, 'operations-count')[0]), 'Всего операций: 1');
+  assert.equal(textOf(byClass(root, 'operations-footnote')[0]), 'Здесь операции, записанные в таблицу. Исключённые дубликаты и отменённые импорты в список не входят.');
   api.destroy();
 });
 

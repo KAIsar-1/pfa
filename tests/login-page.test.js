@@ -188,3 +188,20 @@ test('destroy: отписка, карточка удалена, поздний �
   await tick();
   assert.equal(t.root.children.length, 0);
 });
+
+test('вход истёк на странице входа: «Войти другим аккаунтом» выходит (стирает подсказку адреса) и показывает обычный вход', async () => {
+  const auth = fakeAuth('expired');
+  let signOuts = 0;
+  auth.signOut = async () => { signOuts += 1; auth.emit('signed_out'); return { revoked: true }; };
+  const t = setup({ auth });
+  t.gis.resolve();
+  await tick();
+  assert.deepEqual(t.buttons().map((b) => b.textContent), ['Продолжить', 'Войти другим аккаунтом']);
+  t.buttons()[1].click();
+  await tick(); await tick();
+  assert.equal(signOuts, 1);
+  assert.equal(auth.calls.signIn, 0);
+  assert.deepEqual(t.buttons().map((b) => b.textContent), ['Войти через Google']);
+  t.page.destroy();
+  assert.equal(buildLoginView({ gis: 'ready', status: 'expired', relogin: true }).buttons.length, 1, 'поверх открытого раздела — только «Продолжить»');
+});

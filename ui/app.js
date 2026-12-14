@@ -1,8 +1,9 @@
-// Точка входа: страница входа -> каркас приложения (вёрстка по макету пары А). Логика входа живёт в js/auth.js.
+// Точка входа: страница входа -> каркас приложения (вёрстка по согласованному макету v3, public/ui-mockups-v3.html). Логика входа живёт в js/auth.js.
 // Токен хранится в памяти страницы и, до истечения срока, на устройстве (W32, js/session-store.js):
 // экраны импорта и другие подключаются как разделы каркаса в следующих шагах.
 import { createAuth } from '../js/auth.js';
 import { createSessionStore } from '../js/session-store.js';
+import { createThemeSetting } from '../js/theme.js';
 import { createIcon } from './icons.js';
 import { mountLoginPage } from './login-page.js';
 import { createSheetsLink } from '../js/sheets-link.js';
@@ -17,13 +18,21 @@ export function pickScreen(status, everSignedIn) {
   return everSignedIn ? 'shell-relogin' : 'login';
 }
 
-/** Разделы каркаса: по макету только эти три (R-14). W35: первый раздел — «Настройки» (вход, таблица, выход);
- * адрес #connection сохранён ради старых ссылок, #settings ведёт туда же. */
+/** Экраны, которые уже работают. «Импорт» и «Настройки» открываются из шапки, «Операции» — из меню.
+ * Адрес #connection сохранён ради старых ссылок, #settings ведёт туда же (W35). */
 const SECTIONS = [
-  { id: 'connection', label: 'Настройки', icon: 'user' },
-  { id: 'import', label: 'Импорт', icon: 'import' },
-  { id: 'operations', label: 'Операции', icon: 'operations' },
+  { id: 'connection', label: 'Настройки' },
+  { id: 'import', label: 'Импорт выписки', note: 'PDF читается в браузере. Пока вы не подтвердите запись, таблица не меняется.' },
+  { id: 'operations', label: 'Операции' },
 ];
+/** Меню (боковое и нижняя панель) по макету v3. soon — экран появится в следующих очередях, это не ссылка. */
+const NAV = [
+  { id: 'home', label: 'Главная', icon: 'home', soon: true },
+  { id: 'operations', label: 'Операции', icon: 'operations' },
+  { id: 'accounts', label: 'Счета', icon: 'banks', soon: true },
+  { id: 'budgets', label: 'Бюджеты', icon: 'budget', soon: true },
+];
+const SOON_HINT = 'Раздел появится в следующих обновлениях';
 const SECTION_IDS = SECTIONS.map((section) => section.id);
 const LOCKED_HINT = 'Станет доступно, когда таблица подготовлена';
 // Неудачная повторная проверка не доказывает, что таблица пропала: разделы остаются на месте.
@@ -52,9 +61,19 @@ export function nextTableReady(previous, state) {
   return false;
 }
 
+/** Полоса над разделом, когда таблица недоступна, а разделы остаются на месте. null — полосы нет. */
+export function tableBanner(state, tableReady, current) {
+  if (!tableReady || current === 'connection') return null; // в «Настройках» состояние показывает карточка таблицы
+  if (state?.phase === 'conflict') return { title: 'Найдены две таблицы', text: 'На этом устройстве и в аккаунте Google указаны разные таблицы. Выберите в «Настройках», какую использовать.', retry: false };
+  if (state?.phase !== 'error' || state.error?.kind === 'auth') return null; // истёкший вход показывает своя карточка
+  if (state.error?.kind === 'rate-limit') return { title: 'Google временно ограничил число запросов', text: 'Подождите минуту и проверьте снова. Таблица не изменилась.', retry: true };
+  return { title: 'Нет связи с Google Таблицей', text: 'На экране то, что загрузилось раньше. Проверьте интернет и повторите.', retry: true };
+}
+
 export function startApp({
   root, auth = createAuth({ persist: createSessionStore() }), documentRef = globalThis.document, watchOptions = {}, sheetOptions = {},
   link = createSheetsLink({ auth }), windowRef = globalThis, sections = {},
+  theme = createThemeSetting(),
 } = {}) {
   const mountImport = sections.mountImport ?? mountImportSection;
   const mountOperations = sections.mountOperations ?? mountOperationsSection;
@@ -78,6 +97,7 @@ export function startApp({
   let requested = sectionFromHash(windowRef?.location?.hash);
   let autoImport = openImportWhenReady(windowRef?.location?.hash);
   let shownSection = null;
+  let sheetState = { phase: 'idle' };
 
   function clearScreen() {
     bannerPage?.destroy();
@@ -90,6 +110,7 @@ export function startApp({
     tableReady = false;
     shownSection = null;
     shell = null;
+    sheetState = { phase: 'idle' };
     root.replaceChildren();
   }
 
@@ -99,9 +120,15 @@ export function startApp({
     const brand = make('div', 'login-brand');
     const logo = make('span', 'logo', 'PFA');
     logo.setAttribute('aria-hidden', 'true');
-    brand.append(logo, make('h1', null, 'Personal Finance Analyzer'));
+    brand.append(logo, make('h1', null, 'Personal Finance Analyzer'), make('p', 'muted', 'Личные финансы по выпискам банка'));
     const slot = make('div', 'slot');
-    card.append(brand, slot, make('p', 'muted tiny', 'PDF-выписки обрабатываются в браузере. Данные хранятся в вашей Google Таблице.'));
+    const facts = make('ul', 'facts');
+    for (const text of ['PDF-выписки читаются в браузере и никуда не отправляются', 'Операции хранятся в вашей Google Таблице', 'Если таблицы ещё нет, она создастся при первом входе']) {
+      const item = make('li');
+      item.append(icon('check'), make('span', null, text));
+      facts.append(item);
+    }
+    card.append(brand, slot, facts);
     wrap.append(card);
     root.append(wrap);
     loginPage = mountLoginPage({ root: slot, auth, documentRef });
@@ -126,36 +153,73 @@ export function startApp({
     }
   }
 
-  function renderNav(current) {
-    // разметка как в макете пары А: список с role="list", связанный с заголовком группы через aria-labelledby
+  /** Ссылка каркаса: живёт всё время, пока открыт каркас (фокус не теряется), закрытая — без адреса. */
+  function setLink(node, { href, current, enabled }) {
+    if (enabled) {
+      node.setAttribute('href', href);
+      node.removeAttribute('aria-disabled');
+      node.removeAttribute('title');
+    } else {
+      node.removeAttribute('href');
+      node.setAttribute('aria-disabled', 'true');
+      node.setAttribute('title', LOCKED_HINT);
+    }
+    if (current) node.setAttribute('aria-current', 'page');
+    else node.removeAttribute('aria-current');
+  }
+
+  function buildNav() {
+    const nav = make('nav', 'side');
+    nav.setAttribute('aria-label', 'Разделы PFA');
     const list = make('ul');
     list.setAttribute('role', 'list');
-    list.setAttribute('aria-labelledby', 'nav-now');
-    for (const section of SECTIONS) {
+    const links = {};
+    for (const entry of NAV) {
       const item = make('li');
-      if (section.id !== 'connection' && !tableReady) {
-        item.className = 'nav-off';
-        item.setAttribute('aria-disabled', 'true');
-        item.setAttribute('title', `${section.label} · ${LOCKED_HINT}`);
-        const text = make('span', 'nav-lbl', section.label);
-        text.append(make('span', 'sr-only', ` — ${LOCKED_HINT.toLowerCase()}`));
-        item.append(icon(section.icon, 'ico nav-ico'), text);
+      const content = [icon(entry.icon, 'ico nav-ico'), make('span', 'nav-lbl', entry.label)];
+      if (entry.soon) {
+        const off = make('span', 'nav-item nav-soon');
+        off.setAttribute('title', SOON_HINT);
+        off.append(...content, make('span', 'pill nav-pill', 'скоро'));
+        item.append(off);
       } else {
-        const isCurrent = section.id === current;
-        const link = make('a', isCurrent ? 'nav-import' : 'nav-link');
-        link.setAttribute('href', `#${section.id}`);
-        link.setAttribute('title', section.label);
-        if (isCurrent) link.setAttribute('aria-current', 'page');
-        link.append(icon(section.icon, 'ico nav-ico'), make('span', 'nav-lbl', section.label));
-        item.append(link);
+        links[entry.id] = make('a', 'nav-item');
+        links[entry.id].append(...content);
+        item.append(links[entry.id]);
       }
       list.append(item);
     }
-    const group = make('div', 'nav-group');
-    const heading = make('p', 'nav-title', 'ТЕКУЩАЯ ВЕРСИЯ · V1.0'); // текст группы из макета
-    heading.setAttribute('id', 'nav-now');
-    group.append(heading, list);
-    shell.nav.replaceChildren(group);
+    nav.append(list);
+    return { nav, links };
+  }
+
+  function renderNav(current) {
+    for (const [id, node] of Object.entries(shell.navLinks)) setLink(node, { href: `#${id}`, current: id === current, enabled: tableReady });
+    setLink(shell.importLink, { href: '#import', current: current === 'import', enabled: tableReady });
+    setLink(shell.settingsLink, { href: '#settings', current: current === 'connection', enabled: true });
+  }
+
+  function renderTableBanner(current) {
+    const view = tableBanner(sheetState, tableReady, current);
+    const key = view?.title ?? '';
+    if (shell.tableBannerKey === key) return; // без повторного объявления диктором
+    shell.tableBannerKey = key;
+    if (!view) { shell.tableBanner.replaceChildren(); return; }
+    const box = make('div', 'notice warning banner');
+    const text = make('div');
+    text.append(make('b', null, view.title), make('p', null, view.text));
+    const buttons = make('div', 'btns');
+    if (view.retry) {
+      const retry = make('button', 'secondary', 'Проверить снова');
+      retry.type = 'button';
+      retry.addEventListener('click', () => { sheetCheck?.controller.check(); });
+      buttons.append(retry);
+    }
+    const settings = make('a', 'btn secondary', 'Открыть настройки');
+    settings.setAttribute('href', '#settings');
+    buttons.append(settings);
+    box.append(text, buttons);
+    shell.tableBanner.replaceChildren(box);
   }
 
   /** Какой раздел показан: запрошенный адресом, если он доступен, иначе «Подключение». */
@@ -167,11 +231,15 @@ export function startApp({
     if (!shell) return;
     const current = currentSection();
     const changed = current !== shownSection;
-    shell.title.textContent = SECTIONS.find((section) => section.id === current).label;
-    shell.connectionCard.hidden = current !== 'connection';
+    const section = SECTIONS.find((entry) => entry.id === current);
+    shell.title.textContent = section.label;
+    shell.note.textContent = section.note ?? '';
+    shell.note.hidden = !section.note;
+    shell.settings.hidden = current !== 'connection';
     shell.importSlot.hidden = current !== 'import';
     shell.operationsSlot.hidden = current !== 'operations';
     renderNav(current);
+    renderTableBanner(current);
     if (!tableReady) {
       destroySections();
     } else if (current === 'import' && !importSection) {
@@ -190,12 +258,22 @@ export function startApp({
   }
 
   function onSheetState(state) {
+    sheetState = state;
     tableReady = nextTableReady(tableReady, state);
     // Только что созданную таблицу показываем в «Настройках» (сообщение о создании), а не уходим в «Импорт».
     if (state.phase === 'ready' && state.created) autoImport = false;
     if (tableReady && autoImport) { autoImport = false; if (requested === 'connection') requested = 'import'; }
     renderSheetLink();
+    renderTablePill(state);
     applySection();
+  }
+
+  function renderTablePill(state) {
+    if (!shell) return;
+    const busy = ['idle', 'checking', 'syncing', 'creating', 'initializing'].includes(state.phase);
+    const [text, tone] = state.phase === 'ready' ? ['Подготовлена', ' good'] : busy ? ['Проверяется', ''] : ['Требует внимания', ' warn'];
+    shell.tablePill.className = `pill${tone}`;
+    shell.tablePill.textContent = text;
   }
 
   /** W35: ссылка «Открыть таблицу» в «Настройках». */
@@ -213,76 +291,108 @@ export function startApp({
     applySection();
   }
 
+  function settingsCard(title, pill) {
+    const card = make('section', 'card');
+    const head = make('div', 'section-head');
+    head.append(make('h2', null, title), ...(pill ? [pill] : []));
+    card.append(head);
+    return card;
+  }
+
+  function buildThemeRow() {
+    const row = make('label', 'kv');
+    const select = make('select', 'field');
+    for (const [value, label] of [['system', 'Как в системе'], ['light', 'Светлая'], ['dark', 'Тёмная']]) {
+      const option = make('option', null, label);
+      option.value = value;
+      option.selected = value === theme.get();
+      select.append(option);
+    }
+    select.addEventListener('change', () => theme.set(select.value));
+    row.append(make('span', null, 'Тема'), select);
+    return row;
+  }
+
   function buildShell() {
     const wrap = make('div', 'shell');
     const aside = make('aside');
     const brand = make('div', 'brand', 'PFA ');
     brand.append(make('small', null, 'Personal Finance Analyzer'));
     const foot = make('div', 'aside-foot');
-    foot.append(make('span', null, 'Локальная обработка PDF'), make('span', null, 'Хранилище: Google Таблицы'));
-    const nav = make('nav');
-    nav.setAttribute('aria-label', 'Разделы PFA');
+    foot.append(make('span', null, 'Выписки читаются в браузере'), make('span', null, 'Хранилище: Google Таблица'));
+    const { nav, links: navLinks } = buildNav();
     aside.append(brand, nav, foot);
 
     const workspace = make('div', 'workspace');
     const header = make('header', 'appbar');
     const inner = make('div', 'appbar-in');
+    const importLink = make('a', 'btn primary hdr-import');
+    importLink.setAttribute('aria-label', 'Загрузить выписку');
+    importLink.append(icon('plus'), make('span', 'hdr-lbl', 'Загрузить выписку'));
     const hbrand = make('div', 'hbrand');
     const logo = make('span', 'logo', 'PFA');
     logo.setAttribute('aria-hidden', 'true');
     hbrand.append(logo, make('span', 'hname', 'Personal Finance Analyzer'));
     const actions = make('div', 'head-actions');
-    const statusPill = make('span', 'pill good status-ok');
-    statusPill.setAttribute('role', 'img');
-    const exit = make('button', 'secondary btn-exit');
-    exit.type = 'button';
-    exit.setAttribute('aria-label', 'Выйти из аккаунта Google');
-    exit.setAttribute('title', 'Выйти');
-    exit.append(icon('exit'));
-    exit.addEventListener('click', showExitConfirm);
-    actions.append(statusPill, exit);
-    inner.append(hbrand, actions);
+    const settingsLink = make('a', 'btn round');
+    settingsLink.setAttribute('aria-label', 'Настройки');
+    settingsLink.append(icon('settings'));
+    actions.append(settingsLink);
+    inner.append(importLink, hbrand, actions);
     header.append(inner);
 
     const main = make('main');
-    const confirmSlot = make('div', 'slot');
     const bannerSlot = make('div', 'slot');
+    const tableBannerSlot = make('div', 'slot');
+    tableBannerSlot.setAttribute('role', 'alert');
     const head = make('div', 'page-head');
     const title = make('h1', null, 'Настройки');
-    head.append(make('div', 'eyebrow', 'ЛИЧНЫЕ ФИНАНСЫ / V1.0'), title); // надзаголовок страницы из макета
-    const card = make('section', 'card');
-    const sectionHead = make('div', 'section-head');
-    const titles = make('div');
-    titles.append(make('div', 'eyebrow', '01 / GOOGLE SHEETS'), make('h2', null, 'Настройки'));
-    const statePill = make('span', 'pill good');
-    sectionHead.append(titles, statePill);
-    const loginValue = make('b');
-    const loginRow = make('div', 'kv');
-    loginRow.append(make('span', null, 'Вход в Google'), loginValue);
+    const note = make('p', 'muted');
+    note.hidden = true;
+    head.append(title, note);
+
+    const settings = make('div', 'grid two settings');
+    const tablePill = make('span', 'pill');
+    const tableCard = settingsCard('Google Таблица', tablePill);
     const sheetSlot = make('div'); // сюда ui/sheet-check.js кладёт статусы таблицы и карточку состояния
     // W35: ссылка на текущую таблицу и выход из аккаунта — в «Настройках».
     const sheetLinkRow = make('div', 'kv');
     const sheetLink = make('a', null, 'Открыть в Google Таблицах');
     sheetLink.setAttribute('target', '_blank');
     sheetLink.setAttribute('rel', 'noopener noreferrer');
-    sheetLinkRow.append(make('span', null, 'Таблица'), sheetLink);
+    sheetLinkRow.append(make('span', null, 'Ссылка'), sheetLink);
     sheetLinkRow.hidden = true;
-    const accountRow = make('div', 'btns settings-exit');
-    const exitButton = make('button', 'secondary', 'Выйти из аккаунта Google');
-    exitButton.type = 'button';
-    exitButton.addEventListener('click', showExitConfirm);
-    accountRow.append(exitButton);
-    card.append(sectionHead, loginRow, sheetLinkRow, sheetSlot, accountRow);
+    tableCard.append(sheetLinkRow, sheetSlot);
+
+    const statePill = make('span', 'pill');
+    const accountCard = settingsCard('Аккаунт', statePill);
+    const loginValue = make('b');
+    const loginRow = make('div', 'kv');
+    loginRow.append(make('span', null, 'Вход на этом устройстве'), loginValue);
+    const exitRow = make('div', 'actions');
+    const exit = make('button', 'secondary btn-exit', 'Выйти из аккаунта Google');
+    exit.type = 'button';
+    exit.addEventListener('click', showExitConfirm);
+    exitRow.append(exit);
+    const confirmSlot = make('div', 'slot');
+    accountCard.append(loginRow, make('p', 'muted tiny', 'Своего сервера у приложения нет. На этом устройстве хранятся только вход, ссылка на таблицу и тема.'), exitRow, confirmSlot);
+
+    const themeCard = settingsCard('Оформление');
+    themeCard.append(buildThemeRow());
+    const side = make('div', 'stack');
+    side.append(accountCard, themeCard);
+    settings.append(tableCard, side);
+
     const importSlot = make('div');
     const operationsSlot = make('div');
     importSlot.hidden = true;
     operationsSlot.hidden = true;
-    main.append(confirmSlot, bannerSlot, head, card, importSlot, operationsSlot);
+    main.append(bannerSlot, tableBannerSlot, head, settings, importSlot, operationsSlot);
 
     workspace.append(header, main);
     wrap.append(aside, workspace);
     root.append(wrap);
-    shell = { statusPill, statePill, loginValue, confirmSlot, bannerSlot, exit, nav, title, connectionCard: card, importSlot, operationsSlot, sheetLinkRow, sheetLink };
+    shell = { statePill, loginValue, confirmSlot, bannerSlot, tableBanner: tableBannerSlot, tableBannerKey: '', exit, exitRow, navLinks, importLink, settingsLink, title, note, settings, tablePill, importSlot, operationsSlot, sheetLinkRow, sheetLink };
     // Клиент Sheets общий с разделами; тесты могут подменить createApi через sheetOptions.
     sheetCheck = mountSheetCheck({ root: sheetSlot, auth, documentRef, onState: onSheetState, createApi: () => link.getApi(), config: link.config ?? undefined, tableSync: link.tableSync ?? null, isBusy: () => Boolean(importSection?.isBusy?.()), ...sheetOptions });
     applySection();
@@ -293,6 +403,7 @@ export function startApp({
     const card = make('article', 'st');
     card.setAttribute('role', 'alertdialog');
     card.setAttribute('aria-label', 'Подтверждение выхода');
+    shell.exitRow.hidden = true;
     const heading = make('h3');
     heading.append(icon('exit'), 'Выйти из аккаунта Google?');
     const cancel = make('button', 'secondary', 'Отмена');
@@ -307,25 +418,25 @@ export function startApp({
     });
     const buttons = make('div', 'btns');
     buttons.append(cancel, confirm);
-    card.append(make('div', 'tag', 'Подтверждение выхода'), heading, make('p', null, 'Вход будет удалён с этого устройства. Чтобы снова работать с таблицей, потребуется войти в Google ещё раз. Таблица не меняется.'), buttons);
+    card.append(heading, make('p', null, 'Вход будет удалён с этого устройства. Чтобы снова работать с таблицей, потребуется войти в Google ещё раз. Таблица не меняется.'), buttons);
     shell.confirmSlot.append(card);
     cancel.focus?.();
   }
 
   function hideExitConfirm() {
-    shell?.confirmSlot.replaceChildren();
-    shell?.exit.focus?.();
+    if (!shell) return;
+    shell.confirmSlot.replaceChildren();
+    shell.exitRow.hidden = false;
+    shell.exit.focus?.();
   }
 
-  function renderStatus(valid) {
-    const label = valid ? 'Google: подключён' : 'Google: нужен повторный вход';
-    shell.statusPill.className = `pill ${valid ? 'good' : 'warn'} status-ok`;
-    shell.statusPill.setAttribute('aria-label', label);
-    shell.statusPill.setAttribute('title', label);
-    shell.statusPill.replaceChildren(icon(valid ? 'check' : 'refresh'));
+  /** Время, до которого действует вход: «до 14:32»; если срок неизвестен — просто «действует». */
+  function renderStatus(valid, expiresAt) {
+    const until = valid && Number.isFinite(expiresAt) ? new Date(expiresAt) : null;
+    const time = until && `${String(until.getHours()).padStart(2, '0')}:${String(until.getMinutes()).padStart(2, '0')}`;
     shell.statePill.className = `pill ${valid ? 'good' : 'warn'}`;
-    shell.statePill.textContent = valid ? 'Вход выполнен' : 'Нужен вход';
-    shell.loginValue.textContent = valid ? 'Действует' : 'Истёк';
+    shell.statePill.textContent = valid ? 'Вход действует' : 'Нужен вход';
+    shell.loginValue.textContent = !valid ? 'истёк' : time ? `до ${time}` : 'действует';
   }
 
   let accountAsked = false; // адрес аккаунта для «Продолжить» запрашивается один раз за открытие страницы
@@ -348,7 +459,7 @@ export function startApp({
       else buildShell();
     }
     if (base === 'shell') {
-      renderStatus(screen === 'shell');
+      renderStatus(screen === 'shell', state.expiresAt);
       // Каркас не пересобирается при истечении сессии: карточка появляется поверх, содержимое на месте.
       const wantBanner = screen === 'shell-relogin';
       if (wantBanner && !bannerPage) bannerPage = mountLoginPage({ root: shell.bannerSlot, auth, relogin: true, documentRef });
@@ -359,6 +470,7 @@ export function startApp({
   const watch = createSessionWatch({ auth, ...watchOptions });
   const unsubscribe = auth.subscribe(update);
   watch.start();
+  theme.apply();
   windowRef?.addEventListener?.('hashchange', onHashChange);
   update(auth.getState());
   return Object.freeze({

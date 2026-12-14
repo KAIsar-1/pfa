@@ -17,6 +17,9 @@ const SHAPES = {
   home: [['path', { d: 'M4 11l8-7 8 7M6 9.5V20h12V9.5M10 20v-5h4v5' }]],
   banks: [['path', { d: 'M3 10l9-6 9 6M5 10v8M9.5 10v8M14.5 10v8M19 10v8M3 20h18' }]],
   operations: [['path', { d: 'M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01' }]],
+  plus: [['path', { d: 'M12 5v14M5 12h14' }]],
+  settings: [['circle', { cx: 12, cy: 12, r: 3 }], ['path', { d: 'M12 2v3M12 19v3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M2 12h3M19 12h3M4.9 19.1L7 17M17 7l2.1-2.1' }]],
+  budget: [['circle', { cx: 12, cy: 12, r: 9 }], ['path', { d: 'M12 3v9l6.4 6.4' }]],
   analytics: [['path', { d: 'M5 20v-9M12 20V4M19 20v-6' }]],
 };
 

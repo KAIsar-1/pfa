@@ -56,30 +56,32 @@ test('после входа — каркас: боковая навигация,
   assert.equal(root.dataset.screen, 'shell');
   assert.ok(byTag(root, 'aside'));
   assert.ok(byTag(root, 'nav'));
-  // навигация по макету: ровно «Подключение», «Импорт», «Операции»; пока таблица не проверена, Импорт и Операции закрыты
+  // меню по макету v3; импорт и настройки — в шапке
   const items = byTag(root, 'nav').find((n) => n.tagName === 'ul').children;
-  assert.deepEqual(items.map((li) => textOf(li)).map((text) => text.split(' — ')[0].trim()), ['Настройки', 'Импорт', 'Операции']);
-  assert.equal(byClass(root, 'nav-import').attrs['aria-current'], 'page');
-  assert.equal(byClass(root, 'nav-future'), null);
-  assert.equal(byClass(root, 'status-ok').attrs['aria-label'], 'Google: подключён');
+  assert.deepEqual(items.map((li) => byClass(li, 'nav-lbl').textContent), ['Главная', 'Операции', 'Счета', 'Бюджеты']);
+  const header = byTag(root, 'header');
+  assert.equal(byClass(header, 'hdr-import').attrs['aria-label'], 'Загрузить выписку');
+  assert.equal(byClass(header, 'round').attrs['aria-current'], 'page', 'открыты «Настройки»');
+  assert.equal(byClass(header, 'status-ok'), null, 'зелёной галочки нет: состояние — в «Настройках» и полосой');
+  assert.match(textOf(root), /Вход действует/);
   assert.ok(byClass(root, 'btn-exit'));
   assert.equal(byClass(root, 'login-card'), null);
   app.stop();
 });
 
-test('истечение: каркас тот же, в шапке «нужен повторный вход», поверх карточка; повторный вход её убирает', () => {
+test('истечение: каркас тот же, в «Настройках» «Нужен вход», поверх карточка; повторный вход её убирает', () => {
   const { auth, root, app } = start();
   auth.set('signed_in');
   const main = byTag(root, 'main');
   auth.set('expired');
   assert.equal(byTag(root, 'main'), main);
-  assert.equal(byClass(root, 'status-ok').attrs['aria-label'], 'Google: нужен повторный вход');
+  assert.match(textOf(main), /Нужен вход/);
   const banner = main.find((n) => n.dataset?.mode === 'relogin');
   assert.ok(banner);
   assert.match(textOf(banner), /Продолжите работу/);
   auth.set('signed_in');
   assert.equal(main.find((n) => n.dataset?.mode === 'relogin'), null);
-  assert.equal(byClass(root, 'status-ok').attrs['aria-label'], 'Google: подключён');
+  assert.match(textOf(main), /Вход действует/);
   app.stop();
 });
 
@@ -133,4 +135,8 @@ test('index.html подключает ui/app.js и css/app.css; файл сти�
   assert.match(css, /prefers-color-scheme:dark/);
   assert.match(css, /--accent:#0F766E/i);
   assert.match(css, /--accent:#5CC7B8/i);
+  const dark = [...css.matchAll(/color-scheme:dark;([^}]+)\}/g)].map((m) => m[1]);
+  assert.equal(dark.length, 2, 'тёмная тема: по системе и по выбору');
+  assert.equal(dark[0], dark[1], 'цвета двух записей тёмной темы совпадают');
+  assert.ok(html.indexOf('js/theme-boot.js') < html.indexOf('css/app.css'), 'тема ставится до отрисовки');
 });

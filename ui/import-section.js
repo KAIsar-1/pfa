@@ -1,5 +1,6 @@
 
 import { readPdf as defaultReadPdf } from '../js/pdf-engine.js';
+import { createIcon } from './icons.js';
 import { mountRecentImports } from './recent-imports.js';
 import {
   formatMinor,
@@ -14,7 +15,7 @@ const ERROR_MESSAGES = {
   BLOCKED: 'Импорт остановлен: в данных выписки или в таблице есть ошибка. Повтор не поможет, пока её не исправить.',
   FAILED: 'Не удалось выполнить импорт. Результат записи не подтверждён.',
   // W13: другая вкладка этого браузера держит блокировку записи. Ничего не записано, повтор безопасен.
-  IMPORT_IN_PROGRESS: 'В другой вкладке сейчас идёт запись импорта. Дождитесь её завершения и нажмите «Повторить подтверждение».'
+  IMPORT_IN_PROGRESS: 'В другой вкладке сейчас идёт запись импорта. Дождитесь её завершения и нажмите «Повторить запись».'
 };
 
 // W20: точный текст по технической причине (коду источника ошибки). Перекрывает общий текст кода.
@@ -183,8 +184,31 @@ export function mountImportSection({
 
   clear(root);
 
+  // Шаги импорта (макет v3): файл -> проверка -> запись
+
+  const stepList = add(root, makeElement(documentRef, 'ol', 'steps'));
+  stepList.setAttribute('aria-label', 'Шаги импорта');
+  const stepNodes = ['Файл', 'Проверка', 'Запись'].map((label, index) => {
+    const item = add(stepList, makeElement(documentRef, 'li', ''));
+    add(item, makeElement(documentRef, 'i', '', index + 1));
+    add(item, makeElement(documentRef, 'span', '', label));
+    return item;
+  });
+
+  /** 0 — выбор файла, 1 — проверка, 2 — запись, 3 — всё пройдено. */
+  function setStep(step) {
+    stepNodes.forEach((item, index) => {
+      item.className = index === step ? 'now' : index < step ? 'past' : '';
+      item.setAttribute('aria-current', index === step ? 'step' : 'false');
+    });
+  }
+
+  // Слева — файл и сверка, справа (после разбора) — операции и запись.
+
+  const columns = add(root, makeElement(documentRef, 'div', 'grid import-grid'));
+
   const card = add(
-    root,
+    columns,
     makeElement(documentRef, 'section', 'card import-card')
   );
 
@@ -200,28 +224,43 @@ export function mountImportSection({
     makeElement(documentRef, 'div', '')
   );
 
-  add(
-    headingGroup,
-    makeElement(documentRef, 'div', 'eyebrow', 'PFA · V1.0')
-  );
-
   const title = add(
     headingGroup,
-    makeElement(documentRef, 'h2', '', 'Импорт операций')
+    makeElement(documentRef, 'h2', '', 'Выписка')
   );
 
   title.id = 'import-section-title';
 
-  add(
+  const filePill = add(
     header,
-    makeElement(documentRef, 'span', 'pill warn', 'Предпросмотр')
+    makeElement(documentRef, 'span', 'pill', '')
   );
+  filePill.hidden = true;
 
-  // Выбор файла
+  const statusHost = add(card, makeElement(documentRef, 'div', ''));
+
+  // Выбор файла: перетащить или нажать кнопку. После разбора блок сжимается до строки с именем файла.
 
   const picker = add(
     card,
-    makeElement(documentRef, 'div', 'import-picker')
+    makeElement(documentRef, 'div', 'import-picker drop')
+  );
+
+  const dropIcon = add(picker, createIcon(documentRef, 'import'));
+  const dropTitle = add(picker, makeElement(documentRef, 'b', 'drop-title', 'Перетащите PDF сюда'));
+  const dropHint = add(
+    picker,
+    makeElement(documentRef, 'span', 'muted', 'Счёт и период определятся сами. Сейчас поддерживается Kaspi Gold: текстовый PDF, не скан.')
+  );
+
+  const fileMeta = add(
+    picker,
+    makeElement(
+      documentRef,
+      'div',
+      'import-file-meta',
+      ''
+    )
   );
 
   const fileInput = add(
@@ -239,27 +278,28 @@ export function mountImportSection({
 
   const pickerLabel = add(
     picker,
-    makeElement(documentRef, 'label', 'btn secondary', 'Выбрать PDF')
+    makeElement(documentRef, 'label', 'btn primary', 'Выбрать PDF')
   );
 
   pickerLabel.setAttribute('for', 'import-pdf-file');
   fileInput.id = 'import-pdf-file';
 
-  const fileMeta = add(
-    picker,
-    makeElement(
-      documentRef,
-      'div',
-      'import-file-meta',
-      ''
-    )
-  );
+  function setPicker(compact) {
+    picker.className = compact ? 'import-picker' : 'import-picker drop';
+    for (const node of [dropIcon, dropTitle, dropHint]) {
+      // у SVG нет свойства hidden: прячем классом
+      if (node === dropIcon) node.setAttribute('class', compact ? 'ico is-hidden' : 'ico');
+      else node.hidden = compact;
+    }
+    pickerLabel.className = compact ? 'btn secondary' : 'btn primary';
+    pickerLabel.textContent = compact ? 'Выбрать другой PDF' : 'Выбрать PDF';
+  }
 
   // Состояние обработки: карточка состояния из макета (тег, заголовок, текст) или строка
 
   const status = add(
-    card,
-    makeElement(documentRef, 'div', 'st')
+    statusHost,
+    makeElement(documentRef, 'div', 'sr-only')
   );
 
   status.setAttribute('role', 'status');
@@ -281,15 +321,7 @@ export function mountImportSection({
     }
   }
 
-  function showNoFile() {
-    fillCard(status, '', {
-      tag: 'Файл не выбран',
-      title: 'PDF не выбран',
-      text: 'Выберите PDF-выписку Kaspi Gold. Нужен текстовый PDF, не скан.'
-    });
-  }
-
-  showNoFile();
+  setStep(0);
 
   // Предпросмотр
 
@@ -298,23 +330,37 @@ export function mountImportSection({
     makeElement(documentRef, 'div', 'import-preview')
   );
 
-  // Подтверждение импорта (блок .confirm из макета): счётчики пачки, кнопки и результат записи рядом с ними
+  // Правая карточка: операции и запись. Появляется после разбора файла.
+
+  const writeCard = add(
+    columns,
+    makeElement(documentRef, 'section', 'card import-card import-write')
+  );
+  writeCard.setAttribute('aria-labelledby', 'import-write-title');
+  writeCard.hidden = true;
+
+  const writeTitle = add(writeCard, makeElement(documentRef, 'h2', '', 'Операции'));
+  writeTitle.id = 'import-write-title';
+
+  const rowsBox = add(writeCard, makeElement(documentRef, 'div', 'import-preview'));
+
+  // Запись (блок .confirm из макета): счётчики, кнопка и результат записи рядом с ней
 
   const confirmBox = add(
-    card,
+    writeCard,
     makeElement(documentRef, 'div', 'confirm import-confirm')
   );
 
   add(
     confirmBox,
-    makeElement(documentRef, 'h3', '', 'Подтверждение импорта')
+    makeElement(documentRef, 'h3', '', 'Запись в таблицу')
   );
 
   const confirmCounts = {};
 
   for (const [key, label] of [
-    ['count', 'Операций в пачке'],
-    ['duplicates', 'Из них возможных дубликатов'],
+    ['count', 'Операций в выписке'],
+    ['duplicates', 'Похожи на другую операцию выписки'],
     ['warnings', 'Предупреждений']
   ]) {
     const row = add(confirmBox, makeElement(documentRef, 'div', 'kv'));
@@ -326,7 +372,7 @@ export function mountImportSection({
 
   add(
     confirmNote,
-    makeElement(documentRef, 'b', '', 'Подтверждается вся пачка целиком.')
+    makeElement(documentRef, 'b', '', 'Выписка записывается целиком.')
   );
 
   add(
@@ -335,7 +381,7 @@ export function mountImportSection({
       documentRef,
       'span',
       '',
-      ' Подтверждать строки по одной не нужно, выбрать только часть строк нельзя. После подтверждения приложение запишет пачку в указанную таблицу и покажет результат.'
+      ' Операции, которые уже есть в таблице, приложение пропустит. Возможные дубликаты запишет и попросит вас решить по ним в разделе «Операции».'
     )
   );
 
@@ -356,29 +402,13 @@ export function mountImportSection({
       documentRef,
       'button',
       'btn primary',
-      'Подтвердить всю пачку'
+      'Записать в таблицу'
     )
   );
 
   confirmButton.type = 'button';
   confirmButton.disabled = true;
   confirmButton.setAttribute('aria-disabled', 'true');
-  confirmButton.title = 'Подтверждается вся пачка одной командой.';
-
-  const saveButton = add(
-    actions,
-    makeElement(
-      documentRef,
-      'button',
-      'btn secondary',
-      'Сохранить черновик'
-    )
-  );
-
-  saveButton.type = 'button';
-  saveButton.disabled = true;
-  saveButton.setAttribute('aria-disabled', 'true');
-  saveButton.title = 'Сохранение черновика будет подключено на следующем этапе.';
 
   // Результат записи показывается сразу под кнопками подтверждения.
   const resultBox = add(
@@ -401,7 +431,7 @@ export function mountImportSection({
   }
 
   function operationsLink() {
-    const link = makeElement(documentRef, 'a', 'btn secondary', 'К подтверждённым операциям');
+    const link = makeElement(documentRef, 'a', 'btn secondary', 'Открыть операции');
     link.setAttribute('href', '#operations');
     return link;
   }
@@ -477,11 +507,12 @@ export function mountImportSection({
     confirming = true;
     setConfirmEnabled(false);
     fileInput.disabled = true;
-    confirmButton.textContent = 'Импорт выполняется…';
+    setStep(2);
+    confirmButton.textContent = 'Записываем…';
     showResult('', {
       tag: 'Запись выполняется',
       title: 'Запись выполняется…',
-      text: 'Сохраняем подтверждённую пачку в таблицу. Не закрывайте страницу до окончания записи.'
+      text: 'Не закрывайте страницу до окончания записи. Если связь прервётся, запись можно будет продолжить.'
     });
 
     try {
@@ -540,12 +571,13 @@ export function mountImportSection({
           action: operationsLink()
         });
       }
-      confirmButton.textContent = 'Импорт завершён';
+      setStep(3);
+      confirmButton.textContent = 'Записано';
       recent?.reload();
     } catch (error) {
       if (destroyed) return;
       showResult('err', { text: getErrorMessage(error) });
-      confirmButton.textContent = 'Повторить подтверждение';
+      confirmButton.textContent = 'Повторить запись';
       setConfirmEnabled(Boolean(currentPreview) && canRetry(error));
     } finally {
       confirming = false;
@@ -557,6 +589,10 @@ export function mountImportSection({
 
   function renderResult(result) {
     clear(preview);
+    clear(rowsBox);
+    writeCard.hidden = false;
+    setPicker(true);
+    setStep(1);
 
     const info = result.info || {};
 
@@ -593,7 +629,7 @@ export function mountImportSection({
       Boolean(draft) && !isDuplicate(draft) &&
       Boolean(draft.check) && draft.check.status === 'Review';
 
-    // Файл и период (строки kv из макета)
+    // Период (строка kv из макета); имя файла уже видно рядом с кнопкой выбора
 
     const summary = add(
       preview,
@@ -601,7 +637,6 @@ export function mountImportSection({
     );
 
     for (const [label, value] of [
-      ['Файл', formatValue(currentFileInfo && currentFileInfo.name)],
       ['Период', formatDate(info.periodStart) + ' — ' + formatDate(info.periodEnd)]
     ]) {
       const item = add(
@@ -618,6 +653,10 @@ export function mountImportSection({
     const ready = report.canAutoComplete === true &&
       rejected.length === 0 &&
       !totals.balanceMismatch;
+
+    filePill.hidden = false;
+    filePill.className = ready ? 'pill good' : 'pill warn';
+    filePill.textContent = ready ? 'Прочитана' : 'Есть замечания';
 
     const notice = add(
       preview,
@@ -641,7 +680,7 @@ export function mountImportSection({
         )
       );
     } else {
-      add(notice, makeElement(documentRef, 'b', '', 'Пачка не готова к подтверждению.'));
+      add(notice, makeElement(documentRef, 'b', '', 'Выписку пока нельзя записать'));
       add(
         notice,
         makeElement(
@@ -703,7 +742,7 @@ export function mountImportSection({
     // Таблица операций
 
     const tableSection = add(
-      preview,
+      rowsBox,
       makeElement(documentRef, 'section', 'import-rows')
     );
 
@@ -800,11 +839,11 @@ export function mountImportSection({
         for (let i = 0; i < values.length; i++) {
           add(
             row,
-            makeElement(documentRef, 'td', i === 1 ? 'import-description' : '', values[i])
+            makeElement(documentRef, 'td', ['import-date', 'import-description', 'import-type', 'import-amount'][i], values[i])
           );
         }
 
-        const statusCell = add(row, makeElement(documentRef, 'td', ''));
+        const statusCell = add(row, makeElement(documentRef, 'td', 'import-status'));
 
         if (duplicate) {
           add(statusCell, makeElement(documentRef, 'span', 'pill warn', 'Возможный дубликат'));
@@ -881,7 +920,7 @@ export function mountImportSection({
 
     if (duplicates.length) {
       const duplicateSection = add(
-        preview,
+        rowsBox,
         makeElement(documentRef, 'div', 'notice warning import-duplicates')
       );
 
@@ -963,9 +1002,14 @@ export function mountImportSection({
     currentFileInfo = null;
     confirming = false;
     setConfirmEnabled(false);
-    confirmButton.textContent = 'Подтвердить всю пачку';
+    confirmButton.textContent = 'Записать в таблицу';
     fileInput.disabled = false;
     clear(preview);
+    clear(rowsBox);
+    writeCard.hidden = true;
+    filePill.hidden = true;
+    setPicker(true);
+    setStep(0);
     clearResult();
     setConfirmCounts(null);
 
@@ -999,7 +1043,7 @@ export function mountImportSection({
       };
 
       if (!currentFileInfo.hash) {
-        setStatus('Не удалось вычислить хеш PDF. Подтверждение импорта заблокировано.', 'err');
+        setStatus('Не удалось вычислить хеш PDF. Запись заблокирована.', 'err');
       }
 
       renderResult(result);
@@ -1029,7 +1073,7 @@ export function mountImportSection({
           ' возможных дубликатов, ' +
           rejectedCount +
           ' нераспознанных строк.' +
-          (readyToConfirm ? ' Пачка готова к подтверждению.' : ' Подтверждение пока недоступно.'),
+          (readyToConfirm ? ' Выписку можно записать.' : ' Запись пока недоступна.'),
         readyToConfirm ? 'good' : 'wn'
       );
     } catch (error) {
@@ -1044,17 +1088,14 @@ export function mountImportSection({
           ? error.message
           : '';
 
-      // Кнопка, а не label: её можно нажать с клавиатуры; она открывает тот же выбор файла.
-      const again = makeElement(documentRef, 'button', 'btn secondary', 'Выбрать другой PDF');
-      again.type = 'button';
-      again.addEventListener('click', () => { if (typeof fileInput.click === 'function') fileInput.click(); });
+      // Под карточкой снова виден полный выбор файла.
+      setPicker(false);
 
       fillCard(status, 'err', {
         tag: 'Ошибка чтения файла',
         title: 'Не удалось прочитать файл',
         text: 'Файл пуст, не поддерживается, защищён паролем или является сканом. Выберите текстовый PDF без пароля.',
-        details,
-        action: again
+        details
       });
     }
   }
@@ -1073,6 +1114,25 @@ export function mountImportSection({
     }
   }
 
+  function onDragOver(event) {
+    event.preventDefault();
+    if (!confirming) picker.className += picker.className.includes('is-over') ? '' : ' is-over';
+  }
+
+  function onDragLeave() {
+    picker.className = picker.className.replace(' is-over', '');
+  }
+
+  function onDrop(event) {
+    event.preventDefault();
+    onDragLeave();
+    const file = event.dataTransfer && event.dataTransfer.files && event.dataTransfer.files[0];
+    if (file && !confirming) handleFile(file);
+  }
+
+  picker.addEventListener('dragover', onDragOver);
+  picker.addEventListener('dragleave', onDragLeave);
+  picker.addEventListener('drop', onDrop);
   fileInput.addEventListener('change', onFileChange);
   confirmButton.addEventListener('click', confirmImport);
 

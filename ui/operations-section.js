@@ -26,19 +26,15 @@ const TYPE_LABELS = Object.freeze({
 
 const TEXT = Object.freeze({
   title: 'Операции',
-  // Тексты шапки, таблицы и подвала — из макета пары А (блок «06 / СПИСОК V1.0»).
-  eyebrow: '06 / СПИСОК V1.0',
-  subtitle: 'Минимальный список подтверждённых операций',
-  badge: 'Только подтверждённые',
   caption: 'Подтверждённые операции',
   columns: ['Дата', 'Банк', 'Счёт', 'Описание', 'Тип', 'Сумма'],
   scrollHint: 'Таблицу можно прокрутить вправо.',
-  footnote: 'Здесь только подтверждённые операции. Черновики и строки предпросмотра в список не попадают.',
+  footnote: 'Здесь операции, записанные в таблицу. Исключённые дубликаты и отменённые импорты в список не входят.',
   count: 'Всего операций',
   loadingTitle: 'Загрузка операций…',
   loadingText: 'Читаем данные из Google Таблицы.',
   emptyTitle: 'Операций пока нет',
-  emptyText: 'Импортируйте выписку, и операции появятся здесь.',
+  emptyText: 'Они появятся после первой выписки: нажмите «Загрузить выписку» вверху.',
   errorTitle: 'Не удалось загрузить операции',
   errorText: 'Проверьте подключение к Google Таблицам и повторите попытку.',
   retry: 'Повторить',
@@ -142,19 +138,11 @@ export function mountOperationsSection({ root, documentRef = document, loadTrans
 
   const section = make('section', 'card operations-section');
   section.setAttribute('aria-label', TEXT.title);
-  const head = make('div', 'section-head operations-head');
-  const titles = make('div', 'operations-titles');
+  // Заголовок «Операции» — это h1 страницы (ui/app.js), в карточке его не повторяем.
   const countEl = make('p', 'operations-count', '');
   countEl.hidden = true;
-  titles.append(
-    make('div', 'eyebrow', TEXT.eyebrow),
-    make('h2', 'operations-title', TEXT.title),
-    make('p', 'muted operations-subtitle', TEXT.subtitle),
-    countEl,
-  );
-  head.append(titles, make('span', 'pill good', TEXT.badge));
   const body = make('div', 'operations-body');
-  section.append(head, body, make('p', 'muted tiny operations-footnote', TEXT.footnote));
+  section.append(countEl, body, make('p', 'muted tiny operations-footnote', TEXT.footnote));
   // W18: блок возможных дубликатов над списком, если связка умеет их читать и записывать решение.
   const reviewHost = make('div', 'duplicates-host');
   root.replaceChildren(reviewHost, section);

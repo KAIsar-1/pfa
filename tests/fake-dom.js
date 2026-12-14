@@ -15,6 +15,7 @@ export class FakeEl {
   }
   setAttribute(name, value) { this.attrs[name] = value; if (name === 'class') this.className = value; }
   getAttribute(name) { return this.attrs[name] ?? null; }
+  removeAttribute(name) { delete this.attrs[name]; }
   append(...nodes) {
     for (const item of nodes) {
       const node = typeof item === 'string' ? Object.assign(new FakeEl('#text'), { textContent: item }) : item; // как DOM: строка -> текстовый узел

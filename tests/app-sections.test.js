@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { nextTableReady, sectionFromHash, startApp } from '../ui/app.js';
+import { nextTableReady, sectionFromHash, startApp, tableBanner } from '../ui/app.js';
 import { mountSheetCheck } from '../ui/sheet-check.js';
 import { createSheetsLink } from '../js/sheets-link.js';
 import { createSheetsApi, SHEET_ORDER, SHEET_SCHEMAS } from '../js/sheets-api.js';
@@ -102,11 +102,14 @@ function start({ results = [READY], hash = '', status = 'signed_in', onConfirm, 
     auth, api, win, root, app, doc, link, loadTransactions, sections,
     main,
     slots: () => ({ card: main().children[3], importSlot: main().children[4], operationsSlot: main().children[5] }),
+    /** Ссылки каркаса, которые открываются только при готовой таблице. */
+    gated: () => [byClass(root, 'hdr-import'), root.find((n) => n.tagName === 'nav').find((n) => n.tagName === 'a')],
+    open: () => ctx.gated().every((a) => a.attrs.href && !a.attrs['aria-disabled']),
+    closed: () => ctx.gated().every((a) => !a.attrs.href && a.attrs['aria-disabled'] === 'true'),
     title: () => textOf(main().find((n) => n.tagName === 'h1')),
     items: () => root.find((n) => n.tagName === 'nav').find((n) => n.tagName === 'ul').children,
     labels: () => ctx.items().map((li) => textOf(li).split(' — ')[0].trim()),
-    isLink: (li) => Boolean(li.find((n) => n.tagName === 'a')),
-    currentLabel: () => { const a = root.find((n) => n.tagName === 'a' && n.attrs['aria-current'] === 'page'); return a ? textOf(a) : null; },
+    currentLabel: () => { const a = root.find((n) => n.tagName === 'a' && n.attrs['aria-current'] === 'page'); return a ? a.attrs['aria-label'] ?? textOf(a) : null; },
     press: (label) => root.find((n) => n.tagName === 'button' && n.textContent === label).click(),
   };
   return ctx;
@@ -148,29 +151,20 @@ test('nextTableReady: «готово» запоминается; сбой пов
 
 // ---------- навигация ----------
 
-test('навигация: ровно «Подключение», «Импорт», «Операции»; ни «Главная», ни «Банки», ни «Аналитика», ни v1.1', async () => {
+test('меню: Главная, Операции, Счета, Бюджеты; неготовые экраны — не ссылки и помечены «скоро»', async () => {
   const ctx = start();
   await settle();
-  assert.deepEqual(ctx.labels(), ['Настройки', 'Импорт', 'Операции']);
-  const nav = textOf(ctx.root.find((n) => n.tagName === 'nav'));
-  for (const forbidden of ['Главная', 'Банки', 'Аналитика', 'v1.1', 'следующих версиях']) assert.ok(!nav.includes(forbidden), forbidden);
-  assert.equal(byClass(ctx.root, 'nav-future'), null);
+  assert.deepEqual(ctx.items().map((li) => textOf(li)), ['Главная скоро', 'Операции', 'Счета скоро', 'Бюджеты скоро']);
+  assert.deepEqual(ctx.items().map((li) => Boolean(li.find((n) => n.tagName === 'a'))), [false, true, false, false]);
   ctx.app.stop();
 });
 
-test('пока таблица не проверена: «Импорт» и «Операции» закрыты (не ссылки), «Подключение» открыто', () => {
+test('пока таблица не проверена: «Загрузить выписку» и «Операции» без адреса, «Настройки» открыты', () => {
   const ctx = start({ hash: '#import' });
-  const [connection, imp, ops] = ctx.items();
-  assert.ok(ctx.isLink(connection));
-  for (const item of [imp, ops]) {
-    assert.ok(!ctx.isLink(item), 'нет ссылки');
-    assert.ok(hasClass(item, 'nav-off'));
-    assert.equal(item.attrs['aria-disabled'], 'true');
-    assert.match(item.attrs.title, /Станет доступно, когда таблица подготовлена/);
-    assert.match(textOf(item), /станет доступно, когда таблица подготовлена/);
-  }
+  assert.ok(ctx.closed());
+  for (const link of ctx.gated()) assert.match(link.attrs.title, /Станет доступно, когда таблица подготовлена/);
   assert.equal(ctx.currentLabel(), 'Настройки');
-  assert.equal(ctx.title(), 'Настройки', 'адрес #import без готовой таблицы открывает «Подключение»');
+  assert.equal(ctx.title(), 'Настройки', 'адрес #import без готовой таблицы открывает «Настройки»');
   assert.equal(ctx.sections.imports.length, 0);
   ctx.app.stop();
 });
@@ -179,7 +173,7 @@ for (const [name, result] of [['не подготовлена (пустой «Л
   test(`таблица ${name}: разделы закрыты, ничего не подключено, запись не запускалась`, async () => {
     const ctx = start({ results: [result], hash: '#operations' });
     await settle();
-    assert.ok(!ctx.isLink(ctx.items()[1]) && !ctx.isLink(ctx.items()[2]));
+    assert.ok(ctx.closed());
     assert.equal(ctx.title(), 'Настройки');
     assert.equal(ctx.sections.imports.length + ctx.sections.operations.length, 0);
     assert.equal(ctx.api.initCalls, 0);
@@ -187,22 +181,61 @@ for (const [name, result] of [['не подготовлена (пустой «Л
   });
 }
 
-test('таблица готова: три ссылки на #connection, #import, #operations; по адресу #connection открыты «Настройки», разделы ещё не созданы', async () => {
+test('таблица готова: шапка ведёт на #import и #settings, меню — на #operations; по адресу #connection открыты «Настройки», разделы ещё не созданы', async () => {
   const ctx = start({ hash: '#connection' });
   await settle();
-  const hrefs = ctx.items().map((li) => li.find((n) => n.tagName === 'a').attrs.href);
-  assert.deepEqual(hrefs, ['#connection', '#import', '#operations']);
+  assert.deepEqual(ctx.gated().map((a) => a.attrs.href), ['#import', '#operations']);
+  assert.equal(byClass(ctx.root, 'round').attrs.href, '#settings');
   assert.equal(ctx.currentLabel(), 'Настройки');
   assert.equal(ctx.title(), 'Настройки');
   assert.equal(ctx.sections.imports.length + ctx.sections.operations.length, 0, 'разделы создаются при первом открытии');
   ctx.app.stop();
 });
 
+test('ссылки каркаса не пересоздаются при переходах: фокус клавиатуры остаётся на нажатой', async () => {
+  const ctx = start();
+  await settle();
+  const before = ctx.gated();
+  ctx.win.go('#operations');
+  ctx.win.go('#import');
+  assert.deepEqual(ctx.gated().map((a, i) => a === before[i]), [true, true]);
+  ctx.app.stop();
+});
+
+test('полоса «Нет связи с Google Таблицей»: видна в разделе, повторяет проверку и пропадает; в «Настройках» её нет', async () => {
+  const ctx = start({ results: [READY, fail('NETWORK_TIMEOUT_OR_ERROR'), READY] });
+  await settle();
+  ctx.win.go('#import');
+  assert.equal(byClass(ctx.root, 'banner'), null);
+  ctx.auth.set('expired');
+  ctx.auth.set('signed_in');
+  await settle();
+  assert.match(textOf(byClass(ctx.root, 'banner')), /Нет связи с Google Таблицей/);
+  ctx.win.go('#settings');
+  assert.equal(byClass(ctx.root, 'banner'), null, 'там же есть карточка таблицы');
+  ctx.win.go('#import');
+  const calls = ctx.api.inspectCalls;
+  byClass(ctx.root, 'banner').find((n) => n.tagName === 'button').click();
+  await settle();
+  assert.equal(ctx.api.inspectCalls, calls + 1);
+  assert.equal(byClass(ctx.root, 'banner'), null);
+  ctx.app.stop();
+});
+
+test('tableBanner: лимит и две таблицы — свои тексты; истёкший вход и закрытые разделы — без полосы', () => {
+  const error = (kind) => ({ phase: 'error', error: { kind } });
+  assert.match(tableBanner(error('rate-limit'), true, 'import').title, /ограничил/);
+  assert.deepEqual([tableBanner({ phase: 'conflict' }, true, 'operations').title, tableBanner({ phase: 'conflict' }, true, 'operations').retry], ['Найдены две таблицы', false]);
+  assert.equal(tableBanner(error('auth'), true, 'import'), null);
+  assert.equal(tableBanner(error('temporary'), false, 'import'), null);
+  assert.equal(tableBanner({ phase: 'ready' }, true, 'import'), null);
+});
+
 test('W35: без адреса раздела после готовой таблицы сразу открывается «Импорт»; #settings ведёт в «Настройки»', async () => {
   const ctx = start();
   assert.equal(ctx.title(), 'Настройки', 'пока таблица проверяется — «Настройки»');
   await settle();
-  assert.equal(ctx.title(), 'Импорт');
+  assert.equal(ctx.title(), 'Импорт выписки');
   assert.equal(ctx.sections.imports.length, 1);
   ctx.win.go('#settings');
   assert.equal(ctx.title(), 'Настройки');
@@ -213,7 +246,7 @@ test('W35: без адреса раздела после готовой табл
 test('W35: в «Настройках» — ссылка на таблицу (только при готовой таблице) и кнопка выхода с подтверждением', async () => {
   const ctx = start({ hash: '#connection' });
   await settle();
-  const card = ctx.root.find((n) => n.tagName === 'section' && textOf(n).includes('Вход в Google'));
+  const card = ctx.root.find((n) => n.tagName === 'section' && textOf(n).includes('Вход на этом устройстве'));
   const button = card.find((n) => n.tagName === 'button' && textOf(n) === 'Выйти из аккаунта Google');
   assert.ok(button, 'кнопка выхода в «Настройках»');
   button.click();
@@ -221,18 +254,16 @@ test('W35: в «Настройках» — ссылка на таблицу (т�
   ctx.app.stop();
 });
 
-test('U1: над заголовком страницы надзаголовок «ЛИЧНЫЕ ФИНАНСЫ / V1.0» из макета; h1 по-прежнему название раздела', async () => {
+test('заголовок страницы: h1 — название раздела, под ним пояснение только у импорта; надзаголовка нет', async () => {
   const ctx = start({ hash: '#connection' });
   await settle();
   const head = byClass(ctx.root, 'page-head');
-  assert.equal(head.children.length, 2);
-  assert.ok(hasClass(head.children[0], 'eyebrow'));
-  assert.equal(textOf(head.children[0]), 'ЛИЧНЫЕ ФИНАНСЫ / V1.0');
-  assert.equal(head.children[1].tagName, 'h1');
-  assert.equal(ctx.title(), 'Настройки');
+  const note = head.find((n) => n.tagName === 'p');
+  assert.equal(byClass(head, 'eyebrow'), null);
+  assert.deepEqual([ctx.title(), note.hidden], ['Настройки', true]);
   ctx.win.go('#import');
-  assert.equal(ctx.title(), 'Импорт');
-  assert.equal(textOf(head.children[0]), 'ЛИЧНЫЕ ФИНАНСЫ / V1.0');
+  assert.deepEqual([ctx.title(), note.hidden], ['Импорт выписки', false]);
+  assert.match(textOf(note), /Пока вы не подтвердите запись, таблица не меняется/);
   ctx.app.stop();
 });
 // ---------- переключение разделов ----------
@@ -241,9 +272,8 @@ test('«Импорт»: заголовок, видимость, mountImport по
   const ctx = start();
   await settle();
   ctx.win.go('#import');
-  assert.equal(ctx.title(), 'Импорт');
-  assert.equal(ctx.currentLabel(), 'Импорт');
-  assert.ok(hasClass(byClass(ctx.root, 'nav-import'), 'nav-import'));
+  assert.equal(ctx.title(), 'Импорт выписки');
+  assert.equal(ctx.currentLabel(), 'Загрузить выписку', 'раздел открывается кнопкой в шапке');
   const { card, importSlot, operationsSlot } = ctx.slots();
   assert.deepEqual([card.hidden, importSlot.hidden, operationsSlot.hidden], [true, false, true]);
   assert.equal(ctx.sections.imports.length, 1);
@@ -334,12 +364,12 @@ test('таблица признана недоступной при повтор
   ctx.auth.set('signed_in'); // повторный вход -> повторная проверка -> 403
   await settle();
   assert.equal(ctx.sections.imports[0].destroyed, 1);
-  assert.ok(!ctx.isLink(ctx.items()[1]) && !ctx.isLink(ctx.items()[2]));
+  assert.ok(ctx.closed());
   assert.equal(ctx.title(), 'Настройки');
   assert.equal(ctx.win.location.hash, '#import', 'адрес не переписывается');
   ctx.press('Проверить снова');
   await settle();
-  assert.equal(ctx.title(), 'Импорт');
+  assert.equal(ctx.title(), 'Импорт выписки');
   assert.equal(ctx.sections.imports.length, 2, 'после возвращения таблицы раздел создан заново');
   ctx.app.stop();
 });
@@ -353,8 +383,9 @@ for (const [code, keeps] of [['NETWORK_TIMEOUT_OR_ERROR', true], ['HTTP_ERROR', 
     ctx.auth.set('signed_in');
     await settle();
     assert.equal(ctx.sections.imports[0].destroyed, keeps ? 0 : 1);
-    assert.equal(ctx.isLink(ctx.items()[1]), keeps);
-    assert.equal(ctx.title(), keeps ? 'Импорт' : 'Настройки');
+    assert.equal(ctx.open(), keeps);
+    assert.equal(ctx.closed(), !keeps);
+    assert.equal(ctx.title(), keeps ? 'Импорт выписки' : 'Настройки');
     ctx.app.stop();
   });
 }
@@ -367,8 +398,8 @@ test('сессия истекла: каркас, раздел и несохра�
   ctx.auth.set('expired');
   assert.ok(ctx.main().find((n) => n.dataset?.mode === 'relogin'), 'карточка повторного входа поверх');
   assert.equal(before.destroyed, 0);
-  assert.equal(ctx.title(), 'Импорт');
-  assert.ok(ctx.isLink(ctx.items()[1]));
+  assert.equal(ctx.title(), 'Импорт выписки');
+  assert.ok(ctx.open());
   ctx.auth.set('signed_in');
   await settle();
   assert.equal(ctx.sections.imports.length, 1);
@@ -413,11 +444,11 @@ test('сбой создания раздела не роняет каркас: �
   await settle();
   ctx.win.go('#import');
   assert.match(textOf(ctx.slots().importSlot), /Раздел не удалось открыть/);
-  assert.equal(ctx.title(), 'Импорт');
+  assert.equal(ctx.title(), 'Импорт выписки');
   ctx.win.go('#operations');
   assert.equal(ctx.title(), 'Операции');
   assert.equal(ctx.sections.operations.length, 1);
-  assert.ok(ctx.isLink(ctx.items()[0]));
+  assert.ok(ctx.open());
   ctx.app.stop();
 });
 
@@ -524,10 +555,10 @@ test('настоящий раздел «Импорт» встаёт в карк�
   const app = startApp({ root, auth, documentRef: doc, watchOptions: { setTimeoutFn: null }, link, windowRef: win, sections: { mountImport: mountImportSection, mountOperations: mountOperationsSection } });
   auth.set('signed_in');
   await settle();
-  assert.equal(root.find((n) => n.tagName === 'h1').textContent, 'Импорт');
-  assert.ok(root.find((n) => n.tagName === 'h2' && n.textContent === 'Импорт операций'), 'раздел «Импорт» отрисован');
+  assert.equal(root.find((n) => n.tagName === 'h1').textContent, 'Импорт выписки');
+  assert.ok(root.find((n) => n.tagName === 'h2' && n.textContent === 'Выписка'), 'раздел «Импорт» отрисован');
   const text = textOf(root);
-  const confirmButton = root.find((n) => n.tagName === 'button' && n.textContent === 'Подтвердить всю пачку');
+  const confirmButton = root.find((n) => n.tagName === 'button' && n.textContent === 'Записать в таблицу');
   assert.ok(confirmButton && confirmButton.disabled === true, 'пока записи нет, кнопка подтверждения отключена');
   assert.equal(server.writes().length, 0);
   app.stop();

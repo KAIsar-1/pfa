@@ -6,7 +6,7 @@ import { CONFIG } from '../js/config.js';
 import { missingSiteConfig } from '../js/spreadsheet-setting.js';
 import { createIcon } from './icons.js';
 
-export const ACTION = Object.freeze({ SIGN_IN: 'sign-in', RETRY_GIS: 'retry-gis', NONE: 'none' });
+export const ACTION = Object.freeze({ SIGN_IN: 'sign-in', RETRY_GIS: 'retry-gis', OTHER_ACCOUNT: 'other-account', NONE: 'none' });
 
 const CARDS = {
   signedOut: { tag: 'Не подключён', icon: 'user', title: 'Google не подключён', text: 'Чтобы работать с таблицей, войдите в аккаунт Google.' },
@@ -19,6 +19,7 @@ const CARDS = {
 };
 
 const primary = (label, action = ACTION.SIGN_IN, disabled = false) => ({ label, action, disabled, kind: 'primary' });
+const ghost = (label, action) => ({ label, action, disabled: false, kind: 'ghost' });
 const secondary = (label, action = ACTION.SIGN_IN, disabled = false) => ({ label, action, disabled, kind: 'secondary' });
 
 /** Какую карточку показать по коду ошибки входа (null — ошибки нет или показывать нечего). */
@@ -73,7 +74,8 @@ export function buildLoginView({ status = 'signed_out', gis = 'loading', gisErro
   if (gis === 'loading') return make(base, [primary('Загрузка Google…', ACTION.NONE, true)]);
   const failure = cardForError(error);
   if (failure) return make(failure.card, [failure.button]);
-  return make(base, [primary(signLabel)]);
+  // На странице входа (не поверх открытого раздела) можно сменить аккаунт: выход стирает подсказку адреса.
+  return make(base, again && !relogin ? [primary(signLabel), ghost('Войти другим аккаунтом', ACTION.OTHER_ACCOUNT)] : [primary(signLabel)]);
 }
 
 /**
@@ -111,6 +113,7 @@ export function mountLoginPage({
 
   function onAction(action) {
     if (action === ACTION.RETRY_GIS) { preload(); return; }
+    if (action === ACTION.OTHER_ACCOUNT) { error = null; auth.signOut().catch(() => {}).finally(() => render()); return; }
     if (action !== ACTION.SIGN_IN) return;
     error = null;
     const attempt = auth.signIn(); // вызов синхронно внутри клика
@@ -122,6 +125,7 @@ export function mountLoginPage({
     if (destroyed) return;
     const view = buildLoginView({ status: state.status, gis, gisError, error, missing, relogin });
     card.className = view.tone ? `st ${view.tone}` : 'st';
+    card.dataset.view = view.title === CARDS.signedOut.title ? 'start' : 'state'; // «Не подключён» на экране входа не повторяем
     const heading = make('h3');
     heading.append(createIcon(documentRef, view.icon), view.title);
     const buttons = make('div', 'btns');
