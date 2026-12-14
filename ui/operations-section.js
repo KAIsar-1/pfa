@@ -1,8 +1,9 @@
 /**
  * Раздел «Операции»: список из листа Transactions с поиском, фильтрами, сортировкой и выбором нескольких.
  *
- * mountOperationsSection({ root, documentRef, loadTransactions, editor, onChanged, actionsRoot }) -> { reload, showAccount, destroy }
- * actionsRoot — место для кнопки «+ Трата» в заголовке страницы; showAccount(ключ) — показать операции одного счёта.
+ * mountOperationsSection({ root, documentRef, loadTransactions, editor, onChanged, actionsRoot }) -> { reload, show, destroy }
+ * actionsRoot — место для кнопки «+ Трата» в заголовке страницы; show({ accounts, month, type, category }) —
+ * открыть список с этими фильтрами, остальные сброшены (переходы со «Счетов» и «Главной»).
  * onChanged(result) — правка записана: «Требуют проверки» обновляет свои карточки без чтения таблицы.
  *
  * loadTransactions() возвращает то же, что readSheet('Transactions'): { rows: [{ rowNumber, values }] }.
@@ -217,12 +218,15 @@ export function mountOperationsSection({ root, documentRef = document, windowRef
     search.focus?.();
   }
 
-  /** Только операции этого счёта; остальные фильтры сброшены. */
-  function showAccount(key) {
-    filters = { ...DEFAULT_FILTERS };
+  /** Список с готовыми фильтрами; всё, что не названо, сброшено. */
+  function show({ accounts: keys = [], month = '', type = '', category = '' } = {}) {
+    filters = { ...DEFAULT_FILTERS, month, type, category };
     accounts.clear();
-    accounts.add(key);
-    for (const node of [search, monthSelect, typeSelect, categorySelect]) node.value = '';
+    for (const key of keys) accounts.add(key);
+    search.value = '';
+    monthSelect.value = month;
+    typeSelect.value = type;
+    categorySelect.value = category;
     archivedBox.checked = false;
     if (items.length) refilter();
   }
@@ -651,5 +655,5 @@ export function mountOperationsSection({ root, documentRef = document, windowRef
   }
 
   reload();
-  return Object.freeze({ reload, showAccount, destroy });
+  return Object.freeze({ reload, show, destroy });
 }

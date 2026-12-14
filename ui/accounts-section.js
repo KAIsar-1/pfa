@@ -9,6 +9,7 @@
 import { ACCOUNT_NAME_LIMIT } from '../js/accounts.js';
 import { createDialogs } from './dialogs.js';
 import { accountViews, balanceTotals, isNameTaken } from './accounts-model.js';
+import { openBalanceDays } from './balance-dialog.js';
 import { createOperationEditor } from './operation-editor.js';
 import { DASH, accountLabels, formatPlain, formatSigned, mergeRows, monthTitle, monthsOf, parseDate, toItem } from './operations-model.js';
 
@@ -148,6 +149,18 @@ export function mountAccountsSection({ root, documentRef = document, windowRef =
     return view.lastImport ? 'в выписке нет остатка' : 'нет завершённой выписки';
   }
 
+  /** Остаток; если он известен — кнопка окна «Остаток по дням». */
+  function balanceNode(view) {
+    const className = `acc-balance${view.balance.minor < 0 ? ' is-negative' : ''}`;
+    if (view.balance.minor === null) return make('div', className, DASH);
+    const node = button('acc-open-days', undefined, () => openBalanceDays({
+      dialogs, documentRef, windowRef, title: `${view.label}: остаток по дням`, views: [view], items, context, labels: accountLabels(items, context.accounts, { reveal: true }), month, returnFocus: () => openers.get(view.key),
+    }));
+    node.setAttribute('aria-haspopup', 'dialog');
+    node.append(make('span', className, formatPlain(view.balance.minor, view.currency)), make('span', 'stat-more', 'По дням ›'));
+    return node;
+  }
+
   function accountCard(view) {
     const card = make('article', `card acc${view.active ? '' : ' is-hidden-account'}`);
     const opener = button('acc-open', undefined, () => openAccount(view.key));
@@ -167,7 +180,7 @@ export function mountAccountsSection({ root, documentRef = document, windowRef =
       cellNode.append(make('small', null, title), make('b', minor ? className : '', minor ? formatSigned(minor, view.currency) : formatPlain(0, view.currency)));
       flow.append(cellNode);
     }
-    card.append(top, make('div', `acc-balance${view.balance.minor < 0 ? ' is-negative' : ''}`, view.balance.minor === null ? DASH : formatPlain(view.balance.minor, view.currency)), make('small', null, balanceNote(view)), flow);
+    card.append(top, balanceNode(view), make('small', null, balanceNote(view)), flow);
     if (view.active) {
       const actions = make('div', 'actions');
       const link = make('a', 'btn secondary', 'Операции');

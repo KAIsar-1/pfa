@@ -103,7 +103,7 @@ function start({ results = [READY], hash = '', status = 'signed_in', onConfirm, 
     main,
     slots: () => ({ card: main().children[3], importSlot: main().children[4], operationsSlot: main().children[5] }),
     /** Ссылки каркаса, которые открываются только при готовой таблице. */
-    gated: () => [byClass(root, 'hdr-import'), root.find((n) => n.tagName === 'nav').find((n) => n.tagName === 'a')],
+    gated: () => [byClass(root, 'hdr-import'), ctx.items()[1].find((n) => n.tagName === 'a')],
     open: () => ctx.gated().every((a) => a.attrs.href && !a.attrs['aria-disabled']),
     closed: () => ctx.gated().every((a) => !a.attrs.href && a.attrs['aria-disabled'] === 'true'),
     title: () => textOf(main().find((n) => n.tagName === 'h1')),
@@ -119,11 +119,12 @@ const gearOf = (root) => root.find((n) => hasClass(n, 'round') && !hasClass(n, '
 
 // ---------- чистые функции ----------
 
-test('sectionFromHash: три известных раздела, всё остальное — «Подключение»', () => {
+test('sectionFromHash: известные разделы, всё остальное — «Подключение»', () => {
+  assert.equal(sectionFromHash('#home'), 'home');
   assert.equal(sectionFromHash('#import'), 'import');
   assert.equal(sectionFromHash('#operations'), 'operations');
   assert.equal(sectionFromHash('#connection'), 'connection');
-  for (const value of ['', '#', '#home', '#banks', '#analytics', '#Import', '#import?x=1', '#/import', undefined, null, 5]) {
+  for (const value of ['', '#', '#banks', '#analytics', '#Import', '#import?x=1', '#/import', undefined, null, 5]) {
     assert.equal(sectionFromHash(value), 'connection', String(value));
   }
 });
@@ -155,8 +156,8 @@ test('nextTableReady: «готово» запоминается; сбой пов
 test('меню: Главная, Операции, Счета, Бюджеты; неготовые экраны — не ссылки и помечены «скоро»', async () => {
   const ctx = start();
   await settle();
-  assert.deepEqual(ctx.items().map((li) => textOf(li)), ['Главная скоро', 'Операции', 'Счета', 'Бюджеты скоро']);
-  assert.deepEqual(ctx.items().map((li) => Boolean(li.find((n) => n.tagName === 'a'))), [false, true, true, false]);
+  assert.deepEqual(ctx.items().map((li) => textOf(li)), ['Главная', 'Операции', 'Счета', 'Бюджеты скоро']);
+  assert.deepEqual(ctx.items().map((li) => Boolean(li.find((n) => n.tagName === 'a'))), [true, true, true, false]);
   ctx.app.stop();
 });
 
@@ -264,12 +265,12 @@ test('tableBanner: лимит и две таблицы — свои тексты
   assert.equal(tableBanner({ phase: 'ready' }, true, 'import'), null);
 });
 
-test('W35: без адреса раздела после готовой таблицы сразу открывается «Импорт»; #settings ведёт в «Настройки»', async () => {
+test('W35, W63: без адреса раздела после готовой таблицы сразу открывается «Главная»; #settings ведёт в «Настройки»', async () => {
   const ctx = start();
   assert.equal(ctx.title(), 'Настройки', 'пока таблица проверяется — «Настройки»');
   await settle();
-  assert.equal(ctx.title(), 'Импорт выписки');
-  assert.equal(ctx.sections.imports.length, 1);
+  assert.equal(ctx.title(), 'Главная');
+  assert.equal(ctx.sections.imports.length, 0);
   ctx.win.go('#settings');
   assert.equal(ctx.title(), 'Настройки');
   assert.equal(sectionFromHash('#settings'), 'connection');
@@ -314,7 +315,7 @@ test('«Импорт»: заголовок, видимость, mountImport по
   assert.equal(args.root, importSlot);
   assert.equal(args.documentRef, ctx.doc);
   assert.equal('onConfirm' in args, false);
-  assert.equal(ctx.win.scrolls, 1, 'при смене раздела страница прокручивается вверх');
+  assert.equal(ctx.win.scrolls, 2, 'при смене раздела страница прокручивается вверх');
   ctx.app.stop();
 });
 
@@ -607,6 +608,8 @@ test('index.html подключает css/operations.css после css/app.css;
   const app = html.indexOf('href="./css/app.css"');
   const operations = html.indexOf('href="./css/operations.css"');
   assert.ok(app > 0 && operations > app);
+  assert.ok(html.indexOf('href="./css/home.css"') > operations, 'цвета категорий для графиков — в operations.css');
+  assert.ok(fs.existsSync(fileURLToPath(new URL('../css/home.css', import.meta.url))));
   assert.ok(fs.existsSync(fileURLToPath(new URL('../css/operations.css', import.meta.url))));
 });
 
@@ -659,7 +662,7 @@ test('W18: «Требуют проверки» показывают пару в�
   assert.equal(sheet('Transactions')[3][statusCol], 'Archived');
   assert.equal(sheet('ImportDuplicates')[1][SHEET_SCHEMAS.ImportDuplicates.indexOf('Decision')], 'Duplicate');
   assert.equal(card.hidden, true);
-  assert.doesNotMatch(textOf(ctx.root), /Другое описание/);
+  assert.doesNotMatch(textOf(ctx.root.find((n) => hasClass(n, 'review-section'))), /Другое описание/);
   ctx.win.go('#operations');
   await settle();
   assert.match(textOf(ctx.root), /Найдено операций: 2/);

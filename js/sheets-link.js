@@ -49,34 +49,49 @@ export function createSheetsLink({
     return api;
   }
 
+  // QUEUE-19: после входа одни и те же листы нужны сразу «Главной» и «Требуют проверки». Чтение, которое уже идёт,
+  // общее; готовый ответ не хранится. Запись обрывает общий доступ: после неё никто не получит строки, прочитанные до неё.
+  const reading = new Map(); // лист -> идущее чтение
+  function readShared(name) {
+    if (reading.has(name)) return reading.get(name);
+    const run = getApi().readSheet(name);
+    reading.set(name, run);
+    const done = () => { if (reading.get(name) === run) reading.delete(name); };
+    run.then(done, done);
+    return run;
+  }
+  const writing = (run) => async (...args) => {
+    reading.clear();
+    try { return await run(...args); } finally { reading.clear(); }
+  };
+
   /** То же, что readSheet('Transactions'): { rows: [{ rowNumber, values }] }. Отклоняется, а не бросает синхронно. */
-  const loadTransactions = async () => getApi().readSheet('Transactions');
+  const loadTransactions = async () => readShared('Transactions');
 
   const onConfirm = typeof commitImport === 'function'
-    ? ({ preview, fileInfo }) => commitImport({ sheetsApi: getApi(), preview, fileInfo, now: now() })
+    ? writing(({ preview, fileInfo }) => commitImport({ sheetsApi: getApi(), preview, fileInfo, now: now() }))
     : undefined;
 
   // QUEUE-17: всё для «Требуют проверки»; каждый лист читается один раз, хотя дубликатам нужны те же листы.
   async function loadReview() {
-    const api = getApi();
     const read = new Map();
-    const readSheet = (name) => { if (!read.has(name)) read.set(name, api.readSheet(name)); return read.get(name); };
+    const readSheet = (name) => { if (!read.has(name)) read.set(name, readShared(name)); return read.get(name); };
     const [transactions, categories, events, imports, accounts] = await Promise.all(['Transactions', 'Categories', 'ChangeLog', 'ImportLog', 'Accounts', 'ImportDuplicates'].map(readSheet));
     const values = (sheet) => sheet.rows.map((row) => row.values);
     return { rows: transactions.rows, categories: values(categories), events: values(events), imports: values(imports), accounts: values(accounts), duplicates: await loadPairs({ readSheet }) };
   }
   // W17: решение по возможному дубликату.
-  const resolveDuplicate = async ({ duplicateCheckId, decision }) => resolvePossibleDuplicate({ sheetsApi: getApi(), duplicateCheckId, decision, now: now() });
+  const resolveDuplicate = writing(({ duplicateCheckId, decision }) => resolvePossibleDuplicate({ sheetsApi: getApi(), duplicateCheckId, decision, now: now() }));
 
   // QUEUE-13: последние импорты и отмена импорта (раздел «Импорт»).
   const loadRecentImports = async () => loadImports(getApi());
-  const cancelImport = async ({ importId }) => cancelImportRun({ sheetsApi: getApi(), importId, now: now() });
+  const cancelImport = writing(({ importId }) => cancelImportRun({ sheetsApi: getApi(), importId, now: now() }));
 
   // QUEUE-16: правка операций (раздел «Операции»). load — то, что нужно кроме самих операций.
-  const write = (run) => async (options) => run({ ...options, sheetsApi: getApi(), now: options.now ?? now() });
+  const write = (run) => writing((options) => run({ ...options, sheetsApi: getApi(), now: options.now ?? now() }));
   const editor = Object.freeze({
     async load() {
-      const read = async (name) => (await getApi().readSheet(name)).rows.map((row) => row.values);
+      const read = async (name) => (await readShared(name)).rows.map((row) => row.values);
       const [categories, events, imports, accounts] = await Promise.all(['Categories', 'ChangeLog', 'ImportLog', 'Accounts'].map(read));
       return { categories, events, imports, accounts };
     },
@@ -86,8 +101,8 @@ export function createSheetsLink({
     createCashAccount: write(createCashAccount),
     moveToCash: write(moveToCash),
     saveAccount: write(saveAccount),
-    seedCategories: async () => seedCategories(getApi()),
-    createCategory: async (options) => createCategory(getApi(), options),
+    seedCategories: writing(() => seedCategories(getApi())),
+    createCategory: writing((options) => createCategory(getApi(), options)),
   });
 
   // W32: адрес аккаунта для «Продолжить» без выбора аккаунта. Ошибки не пробрасываются.

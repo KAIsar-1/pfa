@@ -1,0 +1,83 @@
+/* PFA — «Главная», графики и окно «Остаток по дням» (QUEUE-19).
+   Подключать после css/app.css и css/operations.css: общие классы и цвета категорий --c1…--c5 там. */
+
+/* цвет доли, ленты или полоски */
+.home-section,.accounts-section{--spent:#e76624}
+.tone-c1{--tone:var(--c1)}.tone-c2{--tone:var(--c2)}.tone-c3{--tone:var(--c3)}.tone-c4{--tone:var(--c4)}.tone-c5{--tone:var(--c5)}
+.tone-other{--tone:var(--muted)}.tone-none{--tone:var(--warn)}.tone-bad{--tone:var(--bad)}.tone-accent{--tone:var(--accent)}.tone-spent{--tone:var(--spent)}.tone-income{--tone:var(--good)}
+.dot[class*=tone-]{width:12px;height:12px;border-radius:4px;background:var(--tone)}
+.dot.tone-none{background:repeating-linear-gradient(45deg,var(--warn) 0 2px,var(--soft) 2px 4px)}
+.home-section .is-credit,.balance-days .is-credit{color:var(--good)}.home-section .is-negative{color:var(--bad)}
+
+/* три части */
+.dash{min-width:0}.dash+.dash{margin-top:30px}.dash-title{margin:0 0 12px;font-size:20px}.dash>:last-child{margin-bottom:0}
+.home-section .dash-tabs,.home-section .chart-tabs{display:none}
+.home-section .section-head{min-height:44px}.home-section .section-head h2{min-width:0}
+
+/* «Обзор» */
+.stats.home-stats{grid-template-columns:repeat(4,minmax(0,1fr));margin:0 0 18px}
+.home-stats>*{background:var(--card)!important;padding:14px!important}.home-stats b{font-size:20px;font-variant-numeric:tabular-nums}.home-stats .delta{margin-top:2px}
+.stat-button{display:block;min-width:0;border-radius:12px;text-align:left;font-weight:400}.stat-button:hover{border-color:var(--accent)}
+.stat-more{display:block;margin-top:6px;color:var(--accent);font-size:13px;font-weight:600}.stat-button:hover .stat-more{text-decoration:underline;text-underline-offset:3px}
+.home-other{margin:-6px 0 16px}
+button.opc{color:inherit;font-weight:400}.home-list .opc,.day-operations .opc,.day-list .opc{padding-left:0;padding-right:0}
+.home-list button.opc:hover,.day-list button.opc:hover{background:color-mix(in srgb,var(--soft) 45%,transparent)}
+.home-list>p{margin:0}
+
+/* графики */
+.charts>.card{margin:0;container-type:inline-size}
+.line-read{display:flex;flex-wrap:wrap;align-items:baseline;gap:0 8px;min-height:24px;margin:0 0 8px;font-variant-numeric:tabular-nums}.line-read b{font-size:16px}
+.line-box{min-height:200px}.flow-box{min-height:378px}
+.line-svg{display:block;width:100%;border-radius:6px;cursor:crosshair}.line-svg:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.line-svg text{fill:var(--muted);font-size:12px}.line-svg .grid-line{stroke:var(--line)}.line-svg .axis{stroke:var(--muted)}
+.line-path{fill:none;stroke:var(--accent);stroke-width:2;stroke-linejoin:round}.line-fill{fill:var(--accent);opacity:.1}.line-cross{stroke:var(--muted)}
+.line-dot{fill:var(--accent)}.line-dot.is-ring{stroke:var(--card);stroke-width:2}
+.balance-days .line-svg{touch-action:pan-y}
+.two-numbers{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:14px}.two-numbers small,.two-numbers b{display:block}.two-numbers b{font-size:17px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.more-details>summary{display:flex;align-items:center;min-height:44px;margin-top:8px;color:var(--accent);font-weight:600;cursor:pointer}.more-details>summary::before{content:"›";width:14px;font-size:18px;line-height:1}.more-details[open]>summary::before{transform:rotate(90deg) translate(1px,4px)}
+.more-details td:nth-child(n+3),.more-details th:nth-child(n+3){text-align:right}
+.donut-wrap{display:grid;grid-template-columns:minmax(150px,210px) minmax(0,1fr);gap:20px;align-items:center}
+.donut{display:block;width:100%;max-width:230px;margin:0 auto}.donut .arc{fill:none;stroke:var(--tone);stroke-width:30;transition:opacity .12s}.donut .arc.tone-none{stroke:url(#pfa-hatch)}.donut .arc.is-dim{opacity:.35}
+.hatch-back{fill:var(--soft)}.hatch-line{fill:var(--warn)}
+.donut-value{fill:var(--text);font-size:16px;font-weight:700}.donut-label{fill:var(--muted);font-size:12px}
+.legend-list{min-width:0}
+.legend-row{display:grid;grid-template-columns:12px minmax(0,1fr) auto 46px;gap:8px;align-items:center;min-height:44px;padding:4px 6px;border-bottom:1px solid var(--line);color:var(--text);text-decoration:none;font-variant-numeric:tabular-nums}.legend-row:last-child{border-bottom:0}
+.legend-row.is-on,a.legend-row:hover{background:var(--soft)}.legend-name{overflow-wrap:anywhere}.legend-name small{display:block}.legend-share{text-align:right}
+.flow-svg{display:block;width:100%;overflow:visible}.flow-link{fill:none;stroke:var(--tone);stroke-opacity:.3;transition:stroke-opacity .15s}.flow-link.is-on{stroke-opacity:.62}.flow-node{fill:var(--tone)}
+.flow-svg text{fill:var(--text);font-size:12px;font-weight:600;paint-order:stroke;stroke:var(--card);stroke-width:4px;stroke-linejoin:round;pointer-events:none}.flow-svg .flow-value{fill:var(--muted);font-size:11px;font-weight:400}
+.bar{display:block;width:100%;height:10px}.bar rect{fill:var(--tone)}
+.month-legend{display:flex;gap:16px;margin-bottom:8px;font-size:13px}.month-legend span{display:inline-flex;align-items:center;gap:6px}
+.month-row{display:grid;grid-template-columns:52px minmax(0,1fr);gap:10px;width:100%;padding:8px 6px;border:0;border-bottom:1px solid var(--line);border-radius:0;background:none;text-align:left;font-weight:400}.month-row:last-child{border-bottom:0}.month-row:hover{background:color-mix(in srgb,var(--soft) 45%,transparent)}
+.month-row.is-on{background:var(--soft)}.month-row.is-on .month-name{font-weight:700;color:var(--accent)}.month-name{font-size:13px}
+.month-bars{display:grid;gap:4px}.month-bar{display:grid;grid-template-columns:minmax(0,1fr) 118px;gap:8px;align-items:center;font-size:12px;line-height:1.3;font-variant-numeric:tabular-nums}
+
+/* «Расходы» */
+.category-row{display:grid;grid-template-columns:minmax(110px,1fr) minmax(50px,1.4fr) 132px;gap:4px 12px;align-items:center;min-height:56px;padding:8px 6px;border-bottom:1px solid var(--line);color:var(--text);text-decoration:none}.category-row:last-of-type{border-bottom:0}.category-row:hover{background:color-mix(in srgb,var(--soft) 45%,transparent)}
+.category-name .cat{white-space:normal;overflow-wrap:anywhere}.category-row .bar{background:var(--bg);border-radius:4px}
+.category-sum{text-align:right;font-variant-numeric:tabular-nums}.category-sum small{display:block}
+
+/* окно «Остаток по дням» */
+.balance-bar{display:flex;flex-wrap:wrap;gap:8px}.dlg .balance-bar .field{flex:1 1 160px;width:auto}
+.balance-days .tabs{margin-top:10px}.balance-days .ed-amount{margin-top:14px}.balance-summary{margin:0 0 12px;font-size:13px}.balance-note{margin:8px 0 0}.day-operations>p{margin:8px 0 0}
+.acc-open-days{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:flex-start;gap:0 14px;width:100%;min-height:44px;padding:0;border:0;border-radius:8px;background:none;text-align:left}.acc-open-days .stat-more{margin:0}.acc-open-days:hover .stat-more{text-decoration:underline;text-underline-offset:3px}
+
+@container (max-width:470px){.donut-wrap{grid-template-columns:minmax(0,1fr)}}
+@media(min-width:901px){.home-section .grid.two{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}}
+@media(max-width:900px){.stats.home-stats{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:600px){
+.home-stats{gap:8px!important}.home-stats>*{padding:12px!important}.home-stats>div:last-child{grid-column:auto}.home-stats b{font-size:16px}
+.home-section .toolbar select.field{flex:1 1 206px;width:auto}.home-section .toolbar .account-filter{flex:1 1 112px;width:auto;padding:10px}
+.home-section .dash-tabs{position:sticky;top:calc(var(--hdr-in) + 4px + var(--sat));z-index:11;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:2px;margin:0 0 12px;padding:3px;border:1px solid var(--line);border-radius:999px;background:var(--card);box-shadow:var(--shadow)}
+.home-section .dash-tabs .tab{padding:0 4px;border-color:transparent;background:none}.home-section .dash-tabs .tab.is-on{background:var(--soft)}
+.home-section .chart-tabs{display:grid;grid-template-columns:repeat(4,auto);gap:6px;margin:0 0 12px}.home-section .chart-tabs .tab{padding:0 8px}
+.chart-card:not(.is-current){display:none}
+.dashes{position:relative;display:flex;align-items:flex-start;overflow-x:auto;overflow-y:hidden;margin:0 -12px;scroll-snap-type:x mandatory;scrollbar-width:none;overscroll-behavior-x:contain}.dashes::-webkit-scrollbar{display:none}
+.dash{flex:0 0 100%;padding:0 12px 2px;scroll-snap-align:start;scroll-snap-stop:always}.dash+.dash{margin-top:0}
+.dash-title{position:absolute;width:1px;height:1px;margin:0;overflow:hidden;clip:rect(0,0,0,0)}
+.home-section .section-head{flex-wrap:nowrap}.chart-card .section-head .pill{display:none}
+.category-row{grid-template-columns:minmax(0,1fr) auto}.category-row .bar{grid-column:1/-1;order:3}
+.month-row{grid-template-columns:44px minmax(0,1fr)}.month-bar{grid-template-columns:minmax(0,1fr) 104px}
+}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]) :is(.home-section,.accounts-section){--spent:#f47230}}
+:root[data-theme=dark] :is(.home-section,.accounts-section){--spent:#f47230}
+.home-section .section-head .btn{white-space:nowrap;flex:none}

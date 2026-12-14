@@ -13,6 +13,7 @@ import { mountImportSection } from './import-section.js';
 import { mountOperationsSection } from './operations-section.js';
 import { mountReviewSection } from './review-section.js';
 import { mountAccountsSection } from './accounts-section.js';
+import { mountHomeSection } from './home-section.js';
 
 /** login — ещё не входили; shell — вход действует; shell-relogin — сессия истекла, экран остаётся на месте. */
 export function pickScreen(status, everSignedIn) {
@@ -20,9 +21,10 @@ export function pickScreen(status, everSignedIn) {
   return everSignedIn ? 'shell-relogin' : 'login';
 }
 
-/** Экраны, которые уже работают. «Импорт», «Требуют проверки» и «Настройки» открываются из шапки, «Операции» и «Счета» — из меню.
+/** Экраны, которые уже работают. «Импорт», «Требуют проверки» и «Настройки» открываются из шапки, остальные — из меню.
  * Адрес #connection сохранён ради старых ссылок, #settings ведёт туда же (W35). */
 const SECTIONS = [
+  { id: 'home', label: 'Главная' },
   { id: 'connection', label: 'Настройки' },
   { id: 'import', label: 'Импорт выписки', note: 'PDF читается в браузере. Пока вы не подтвердите запись, таблица не меняется.' },
   { id: 'operations', label: 'Операции' },
@@ -31,7 +33,7 @@ const SECTIONS = [
 ];
 /** Меню (боковое и нижняя панель) по макету v3. soon — экран появится в следующих очередях, это не ссылка. */
 const NAV = [
-  { id: 'home', label: 'Главная', icon: 'home', soon: true },
+  { id: 'home', label: 'Главная', icon: 'home' },
   { id: 'operations', label: 'Операции', icon: 'operations' },
   { id: 'accounts', label: 'Счета', icon: 'banks' },
   { id: 'budgets', label: 'Бюджеты', icon: 'budget', soon: true },
@@ -49,8 +51,8 @@ export function sectionFromHash(hash) {
   return SECTION_IDS.includes(id) ? id : 'connection';
 }
 
-/** W35: без адреса раздела приложение само открывает «Импорт», как только таблица готова. */
-const openImportWhenReady = (hash) => String(hash ?? '').replace(/^#/, '') === '';
+/** W35, W63: без адреса раздела приложение само открывает «Главную», как только таблица готова. */
+const openHomeWhenReady = (hash) => String(hash ?? '').replace(/^#/, '') === '';
 
 /**
  * Разделы «Импорт» и «Операции» доступны, когда таблица готова. «Готово» запоминается: пока идёт повторный вход
@@ -83,6 +85,7 @@ export function startApp({
   const mountOperations = sections.mountOperations ?? mountOperationsSection;
   const mountReview = sections.mountReview ?? mountReviewSection;
   const mountAccounts = sections.mountAccounts ?? mountAccountsSection;
+  const mountHome = sections.mountHome ?? mountHomeSection;
   const make = (tag, className, text) => {
     const node = documentRef.createElement(tag);
     if (className) node.className = className;
@@ -100,14 +103,15 @@ export function startApp({
   let importSection = null;      // создаются при первом открытии и живут, пока таблица готова
   let operationsSection = null;
   let accountsSection = null;
-  let wantedAccount = null;      // «Операции» в карточке счёта: открыть список с фильтром по нему
+  let homeSection = null;
+  let wantedFilters = null;      // переход со «Счетов» или «Главной»: открыть «Операции» с этими фильтрами
   let reviewSection = null;      // создаётся сразу, как таблица готова: он считает карточки для значка в шапке
   let reviewCount = null;
   let tableReady = false;        // разделы «Импорт» и «Операции» доступны только при готовой таблице
   let requested = sectionFromHash(windowRef?.location?.hash);
-  let autoImport = openImportWhenReady(windowRef?.location?.hash);
+  let autoHome = openHomeWhenReady(windowRef?.location?.hash);
   let shownSection = null;
-  let lastSection = 'import';    // куда возвращает повторное нажатие на «Настройки»
+  let lastSection = 'home';      // куда возвращает повторное нажатие на «Настройки»
   let sheetState = { phase: 'idle' };
 
   function clearScreen() {
@@ -150,12 +154,14 @@ export function startApp({
     operationsSection?.destroy();
     reviewSection?.destroy();
     accountsSection?.destroy();
+    homeSection?.destroy();
     importSection = null;
     operationsSection = null;
     reviewSection = null;
     accountsSection = null;
+    homeSection = null;
     reviewCount = null;
-    wantedAccount = null;
+    wantedFilters = null;
   }
 
   /** Раздел не должен ронять каркас: при сбое показываем короткое сообщение на его месте. */
@@ -285,6 +291,7 @@ export function startApp({
     shell.operationsSlot.hidden = current !== 'operations';
     shell.reviewSlot.hidden = current !== 'review';
     shell.accountsSlot.hidden = current !== 'accounts';
+    shell.homeSlot.hidden = current !== 'home';
     shell.operationsActions.hidden = current !== 'operations';
     shell.accountsActions.hidden = current !== 'accounts';
     if (!tableReady) destroySections();
@@ -294,7 +301,7 @@ export function startApp({
       if (!reviewSection) {
         reviewSection = safeMount(shell.reviewSlot, () => mountReview({
           root: shell.reviewSlot, documentRef, loadReview: link.loadReview, resolveDuplicate: link.resolveDuplicate, editor: link.editor,
-          onCount: (total) => { reviewCount = total; if (shell) renderReviewLink(currentSection()); },
+          onCount: (total) => { reviewCount = total; homeSection?.setReview(total); if (shell) renderReviewLink(currentSection()); },
         }));
       } else if (changed && current === 'review') {
         reviewSection.reload();
@@ -314,16 +321,25 @@ export function startApp({
       } else if (changed) {
         operationsSection.reload(); // после импорта список обновляется при каждом открытии
       }
-      if (wantedAccount) operationsSection?.showAccount?.(wantedAccount);
-      wantedAccount = null;
+      if (wantedFilters) operationsSection?.show?.(wantedFilters);
+      wantedFilters = null;
     } else if (current === 'accounts' && link.editor) {
       if (!accountsSection) {
         accountsSection = safeMount(shell.accountsSlot, () => mountAccounts({
           root: shell.accountsSlot, documentRef, actionsRoot: shell.accountsActions, loadTransactions: link.loadTransactions, editor: link.editor,
-          onChanged: (result) => { reviewSection?.apply(result); }, openOperations: (key) => { wantedAccount = key; },
+          onChanged: (result) => { reviewSection?.apply(result); }, openOperations: (key) => { wantedFilters = { accounts: [key] }; },
         }));
       } else if (changed) {
         accountsSection.reload();
+      }
+    } else if (current === 'home' && link.editor) {
+      if (!homeSection) {
+        homeSection = safeMount(shell.homeSlot, () => mountHome({
+          root: shell.homeSlot, documentRef, loadTransactions: link.loadTransactions, editor: link.editor, reviewCount,
+          onChanged: (result) => { reviewSection?.apply(result); }, openOperations: (filters) => { wantedFilters = filters; },
+        }));
+      } else if (changed) {
+        homeSection.reload();
       }
     }
     if (changed && shownSection !== null) windowRef?.scrollTo?.(0, 0);
@@ -333,9 +349,9 @@ export function startApp({
   function onSheetState(state) {
     sheetState = state;
     tableReady = nextTableReady(tableReady, state);
-    // Только что созданную таблицу показываем в «Настройках» (сообщение о создании), а не уходим в «Импорт».
-    if (state.phase === 'ready' && state.created) autoImport = false;
-    if (tableReady && autoImport) { autoImport = false; if (requested === 'connection') requested = 'import'; }
+    // Только что созданную таблицу показываем в «Настройках» (сообщение о создании), а не уходим на «Главную».
+    if (state.phase === 'ready' && state.created) autoHome = false;
+    if (tableReady && autoHome) { autoHome = false; if (requested === 'connection') requested = 'home'; }
     renderSheetLink();
     renderTablePill(state);
     applySection();
@@ -359,7 +375,7 @@ export function startApp({
   }
 
   function onHashChange() {
-    autoImport = false;
+    autoHome = false;
     requested = sectionFromHash(windowRef?.location?.hash);
     applySection();
   }
@@ -478,12 +494,14 @@ export function startApp({
     reviewSlot.hidden = true;
     const accountsSlot = make('div');
     accountsSlot.hidden = true;
-    main.append(bannerSlot, tableBannerSlot, head, settings, importSlot, operationsSlot, reviewSlot, accountsSlot);
+    const homeSlot = make('div');
+    homeSlot.hidden = true;
+    main.append(bannerSlot, tableBannerSlot, head, settings, importSlot, operationsSlot, reviewSlot, accountsSlot, homeSlot);
 
     workspace.append(header, main);
     wrap.append(aside, workspace);
     root.append(wrap);
-    shell = { statePill, loginValue, confirmSlot, bannerSlot, tableBanner: tableBannerSlot, tableBannerKey: '', exit, exitRow, navLinks, importLink, settingsLink, reviewLink, reviewBadge, reviewSlot, accountsSlot, operationsActions, accountsActions, title, note, settings, tablePill, importSlot, operationsSlot, sheetLinkRow, sheetLink };
+    shell = { statePill, loginValue, confirmSlot, bannerSlot, tableBanner: tableBannerSlot, tableBannerKey: '', exit, exitRow, navLinks, importLink, settingsLink, reviewLink, reviewBadge, reviewSlot, accountsSlot, homeSlot, operationsActions, accountsActions, title, note, settings, tablePill, importSlot, operationsSlot, sheetLinkRow, sheetLink };
     // Клиент Sheets общий с разделами; тесты могут подменить createApi через sheetOptions.
     sheetCheck = mountSheetCheck({ root: sheetSlot, auth, documentRef, onState: onSheetState, createApi: () => link.getApi(), config: link.config ?? undefined, tableSync: link.tableSync ?? null, isBusy: () => Boolean(importSection?.isBusy?.()), ...sheetOptions });
     applySection();

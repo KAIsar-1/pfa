@@ -12,7 +12,7 @@ const cell = (value) => (value == null ? '' : String(value));
 const FINISHED = new Set(['Completed', 'CompletedWithWarnings']);
 
 /** Завершённые импорты; отменённые и те, чья отмена не доведена до конца, не считаются. Поздний период сверху. */
-function finishedImports(imports, events) {
+export function finishedImports(imports, events) {
   const reasons = new Set(events.map((event) => cell(event.Reason)));
   const byText = (a, b) => (a < b ? 1 : a > b ? -1 : 0);
   return imports.map((row, index) => ({ row, index }))

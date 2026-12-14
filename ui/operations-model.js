@@ -76,6 +76,9 @@ function readAmount({ Amount: amount, Direction: direction, Currency: currency }
 /** Сумма без знака «+»: остатки. */
 export const formatPlain = (minor, currency) => formatSigned(minor, currency).replace('+', '');
 
+/** Без «,00»: карточки и графики «Главной». */
+export const formatShort = (minor, currency) => formatPlain(minor, currency).replace(`,00${NBSP}`, NBSP);
+
 /** Банк, счёт и их общий ключ у любой строки таблицы: Transactions, ImportLog, Accounts. */
 export function accountOfRow(values) {
   const bank = textOrDash(values.Bank);
@@ -254,15 +257,18 @@ export function findItems(items, { filters = DEFAULT_FILTERS, accounts = new Set
 
 const toTx = (item) => ({
   transactionId: item.id, date: cell(item.values.Date), amountMinor: item.signed === null ? 0 : Math.abs(item.signed), currency: item.currency,
-  direction: item.values.Direction, type: item.type, relatedTransactionId: cell(item.values.RelatedTransactionID) || null, status: item.values.Status,
+  direction: item.values.Direction, type: item.type, categoryId: item.categoryId, relatedTransactionId: cell(item.values.RelatedTransactionID) || null, status: item.values.Status,
 });
+
+/** Решение по каждому возврату (js/calculations.js); покупка ищется среди всех операций, а не только показанных. */
+export const refundsOf = (items) => resolveRefunds(items.filter((item) => item.signed !== null).map(toTx));
 
 /**
  * Доходы и расходы найденных операций по валютам; переводы и исключённые не считаются.
  * Возврат уменьшает расход, даже если сама покупка в список не попала (all — все операции).
  */
 export function totalsOf(list, all) {
-  const refunds = list.some((item) => item.type === 'Refund') ? resolveRefunds(all.filter((item) => item.signed !== null).map(toTx)) : new Map();
+  const refunds = list.some((item) => item.type === 'Refund') ? refundsOf(all) : new Map();
   const totals = new Map();
   for (const item of list) {
     if (item.signed === null || item.values.Status !== 'Confirmed') continue;

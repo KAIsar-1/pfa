@@ -172,7 +172,7 @@ test('пустая таблица: счетов нет, «+ Наличные» �
   assert.match(textOf(ctx.dialogs()[0]), /Если наличных нет, введите 0/);
   ctx.type('Сколько наличных', '0');
   await ctx.press('Создать счёт');
-  assert.match(plain(textOf(ctx.cards()[0])), /Наличные.*0,00 ₸ по записанным операциям/);
+  assert.match(plain(textOf(ctx.cards()[0])), /Наличные.*0,00 ₸ По дням › по записанным операциям/);
   assert.equal(ctx.actionsRoot.children[0].hidden, true);
   ctx.section.destroy();
   const broken = await setup({ intercept: () => Promise.resolve({ ok: false, status: 403, json: async () => ({}) }) });
@@ -346,7 +346,7 @@ test('каркас: «Счета» — ссылка меню; «Операции
     root, auth, link, documentRef: fakeDocument(), watchOptions: { setTimeoutFn: null }, windowRef: win,
     sections: {
       mountAccounts: (options) => { accounts = options; return { reload: () => log.push('accounts'), destroy() {} }; },
-      mountOperations: () => ({ reload() {}, showAccount: (key) => log.push(key), destroy() {} }),
+      mountOperations: () => ({ reload() {}, show: (filters) => log.push(filters), destroy() {} }),
     },
   });
   await settle();
@@ -358,6 +358,6 @@ test('каркас: «Счета» — ссылка меню; «Операции
   go('#operations');
   go('#accounts');
   go('#operations');
-  assert.deepEqual(log, ['Kaspi|1', 'accounts'], 'фильтр применяется один раз');
+  assert.deepEqual(log, [{ accounts: ['Kaspi|1'] }, 'accounts'], 'фильтр применяется один раз');
   app.stop();
 });

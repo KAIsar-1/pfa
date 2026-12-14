@@ -55,7 +55,7 @@ test('текущий раздел отмечен aria-current один раз; �
   assert.deepEqual([current.attrs.href, current.attrs['aria-current'], current.attrs['aria-disabled']], ['#operations', 'page', undefined]);
   assert.equal(byClass(root, 'hdr-import').attrs['aria-current'], undefined);
   assert.equal(gearOf(root).attrs['aria-current'], undefined);
-  const soon = byClass(items[0], 'nav-soon');
+  const soon = byClass(items[3], 'nav-soon');
   assert.equal(soon.tagName, 'span');
   assert.equal(soon.attrs.title, 'Раздел появится в следующих обновлениях');
   app.stop();
