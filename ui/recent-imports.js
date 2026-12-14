@@ -107,7 +107,7 @@ export function mountRecentImports({ root, documentRef = document, loadRecentImp
       const row = make('div', 'actions');
       const yes = button('primary', RECENT_TEXT.confirmYes);
       const no = button('secondary', RECENT_TEXT.confirmNo);
-      row.append(yes, no);
+      row.append(no, yes);
       confirmBox.append(row);
       actions.replaceChildren(confirmBox);
       no.addEventListener('click', () => { actions.replaceChildren(start); start.focus?.(); });

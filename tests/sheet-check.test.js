@@ -247,7 +247,7 @@ for (const defaultName of ['Лист1', 'Sheet1']) {
     const before = ctx.server.snapshot();
     await settle();
     assert.equal(ctx.cardTitle(), 'Таблица доступна, но не подготовлена');
-    assert.deepEqual(ctx.labels(), ['Подготовить таблицу', 'Проверить снова']);
+    assert.deepEqual(ctx.labels(), ['Проверить снова', 'Подготовить таблицу'], 'главная кнопка — крайняя справа');
     assert.deepEqual(ctx.rows(), { 'Таблица': 'Доступна', 'Структура': 'Требует инициализации', 'Последняя проверка': '10:05:09' });
     assert.equal(ctx.server.snapshot(), before, 'лист не переименован и не изменён');
     assertNoWrites(ctx);
@@ -260,7 +260,7 @@ test('состояние «Таблица не подготовлена»: ча�
   const before = ctx.server.snapshot();
   await settle();
   assert.equal(ctx.cardTitle(), 'Таблица доступна, но не подготовлена');
-  assert.deepEqual(ctx.labels(), ['Подготовить таблицу', 'Проверить снова']);
+  assert.deepEqual(ctx.labels(), ['Проверить снова', 'Подготовить таблицу']);
   assert.equal(ctx.server.snapshot(), before);
   assertNoWrites(ctx);
 });
@@ -562,7 +562,7 @@ test('W27: «Сменить таблицу» на готовой таблице 
   const reads = ctx.server.log.length;
   ctx.click('Сменить таблицу');
   assert.equal(ctx.cardTitle(), 'Подключите Google Таблицу');
-  assert.deepEqual(ctx.labels(), ['Сохранить', 'Отмена']);
+  assert.deepEqual(ctx.labels(), ['Отмена', 'Сохранить']);
   assert.equal(ctx.rows()['Таблица'], 'Доступна', 'пока новая не сохранена, строки описывают прежнюю таблицу');
   ctx.click('Отмена');
   assert.equal(ctx.cardTitle(), 'Таблица подготовлена');
@@ -577,7 +577,7 @@ test('W27: «Забыть ссылку на этом устройстве» ес
   await settle();
   const reads = ctx.server.log.length;
   ctx.click('Сменить таблицу');
-  assert.deepEqual(ctx.labels(), ['Сохранить', 'Отмена', 'Забыть ссылку на этом устройстве']);
+  assert.deepEqual(ctx.labels(), ['Отмена', 'Забыть ссылку на этом устройстве', 'Сохранить']);
   ctx.click('Забыть ссылку на этом устройстве');
   assert.equal(forgotten, 1);
   assert.equal(ctx.server.log.length, reads);
@@ -586,7 +586,7 @@ test('W27: «Забыть ссылку на этом устройстве» ес
   const none = setup({ sheets: readyServer() });
   await settle();
   none.click('Сменить таблицу');
-  assert.deepEqual(none.labels(), ['Сохранить', 'Отмена']);
+  assert.deepEqual(none.labels(), ['Отмена', 'Сохранить']);
 
   const failing = setup({ sheets: readyServer(), hasStoredSpreadsheet: () => true, onSpreadsheetForgotten: () => false });
   await settle();

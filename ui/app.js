@@ -97,6 +97,7 @@ export function startApp({
   let requested = sectionFromHash(windowRef?.location?.hash);
   let autoImport = openImportWhenReady(windowRef?.location?.hash);
   let shownSection = null;
+  let lastSection = 'import';    // куда возвращает повторное нажатие на «Настройки»
   let sheetState = { phase: 'idle' };
 
   function clearScreen() {
@@ -168,6 +169,16 @@ export function startApp({
     else node.removeAttribute('aria-current');
   }
 
+  /** Повторное нажатие на открытый раздел поднимает страницу к началу, раздел не перезагружается. */
+  function scrollTopWhenCurrent(node, id) {
+    node.addEventListener('click', (event) => {
+      if (shownSection !== id || event?.ctrlKey || event?.metaKey || event?.shiftKey) return;
+      event?.preventDefault?.();
+      const calm = windowRef?.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
+      windowRef?.scrollTo?.({ top: 0, behavior: calm ? 'auto' : 'smooth' });
+    });
+  }
+
   function buildNav() {
     const nav = make('nav', 'side');
     nav.setAttribute('aria-label', 'Разделы PFA');
@@ -185,6 +196,7 @@ export function startApp({
       } else {
         links[entry.id] = make('a', 'nav-item');
         links[entry.id].append(...content);
+        scrollTopWhenCurrent(links[entry.id], entry.id);
         item.append(links[entry.id]);
       }
       list.append(item);
@@ -196,7 +208,12 @@ export function startApp({
   function renderNav(current) {
     for (const [id, node] of Object.entries(shell.navLinks)) setLink(node, { href: `#${id}`, current: id === current, enabled: tableReady });
     setLink(shell.importLink, { href: '#import', current: current === 'import', enabled: tableReady });
-    setLink(shell.settingsLink, { href: '#settings', current: current === 'connection', enabled: true });
+    // Открытые «Настройки» тем же значком закрываются; пока таблица не готова, возвращаться некуда.
+    const open = current === 'connection';
+    const closes = open && tableReady;
+    setLink(shell.settingsLink, { href: closes ? `#${lastSection}` : '#settings', current: open && !closes, enabled: true });
+    shell.settingsLink.className = `btn round${open ? ' is-open' : ''}`;
+    shell.settingsLink.setAttribute('aria-label', closes ? 'Закрыть настройки' : 'Настройки');
   }
 
   function renderTableBanner(current) {
@@ -231,6 +248,7 @@ export function startApp({
     if (!shell) return;
     const current = currentSection();
     const changed = current !== shownSection;
+    if (current !== 'connection') lastSection = current;
     const section = SECTIONS.find((entry) => entry.id === current);
     shell.title.textContent = section.label;
     shell.note.textContent = section.note ?? '';
@@ -300,16 +318,22 @@ export function startApp({
   }
 
   function buildThemeRow() {
-    const row = make('label', 'kv');
-    const select = make('select', 'field');
-    for (const [value, label] of [['system', 'Как в системе'], ['light', 'Светлая'], ['dark', 'Тёмная']]) {
-      const option = make('option', null, label);
-      option.value = value;
-      option.selected = value === theme.get();
-      select.append(option);
+    const row = make('div', 'kv theme-row');
+    const group = make('div', 'seg');
+    group.setAttribute('role', 'radiogroup');
+    group.setAttribute('aria-label', 'Тема');
+    for (const [value, label] of [['system', 'Система'], ['light', 'Светлая'], ['dark', 'Тёмная']]) {
+      const option = make('label', 'seg-item');
+      const input = make('input');
+      input.type = 'radio';
+      input.name = 'pfa-theme';
+      input.value = value;
+      input.checked = value === theme.get();
+      input.addEventListener('change', () => { if (input.checked) theme.set(value); });
+      option.append(input, make('span', null, label));
+      group.append(option);
     }
-    select.addEventListener('change', () => theme.set(select.value));
-    row.append(make('span', null, 'Тема'), select);
+    row.append(make('span', null, 'Тема'), group);
     return row;
   }
 
@@ -329,16 +353,13 @@ export function startApp({
     const importLink = make('a', 'btn primary hdr-import');
     importLink.setAttribute('aria-label', 'Загрузить выписку');
     importLink.append(icon('plus'), make('span', 'hdr-lbl', 'Загрузить выписку'));
-    const hbrand = make('div', 'hbrand');
-    const logo = make('span', 'logo', 'PFA');
-    logo.setAttribute('aria-hidden', 'true');
-    hbrand.append(logo, make('span', 'hname', 'Personal Finance Analyzer'));
+    scrollTopWhenCurrent(importLink, 'import');
     const actions = make('div', 'head-actions');
     const settingsLink = make('a', 'btn round');
     settingsLink.setAttribute('aria-label', 'Настройки');
     settingsLink.append(icon('settings'));
     actions.append(settingsLink);
-    inner.append(importLink, hbrand, actions);
+    inner.append(importLink, actions);
     header.append(inner);
 
     const main = make('main');
@@ -357,10 +378,10 @@ export function startApp({
     const sheetSlot = make('div'); // сюда ui/sheet-check.js кладёт статусы таблицы и карточку состояния
     // W35: ссылка на текущую таблицу и выход из аккаунта — в «Настройках».
     const sheetLinkRow = make('div', 'kv');
-    const sheetLink = make('a', null, 'Открыть в Google Таблицах');
+    const sheetLink = make('a', 'btn secondary', 'Открыть таблицу');
     sheetLink.setAttribute('target', '_blank');
     sheetLink.setAttribute('rel', 'noopener noreferrer');
-    sheetLinkRow.append(make('span', null, 'Ссылка'), sheetLink);
+    sheetLinkRow.append(make('span', null, 'Файл таблицы'), sheetLink);
     sheetLinkRow.hidden = true;
     tableCard.append(sheetLinkRow, sheetSlot);
 

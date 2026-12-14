@@ -76,10 +76,12 @@ test('настройки: срок входа — «до ЧЧ:ММ» по мес
   const theme = { get: () => 'dark', set: (value) => calls.push(value), apply: () => calls.push('apply') };
   const { app, root } = await start({ ready: true, hash: '#settings', theme, expiresAt: new Date(2026, 11, 14, 9, 5).getTime() });
   assert.match(textOf(root), /Вход на этом устройстве до 09:05/);
-  const select = root.find((n) => n.tagName === 'select');
-  assert.deepEqual(select.children.map((o) => [o.value, o.selected]), [['system', false], ['light', false], ['dark', true]]);
-  select.value = 'light';
-  for (const fn of select.listeners.change) fn();
+  const group = byClass(root, 'seg');
+  assert.deepEqual([group.attrs.role, group.attrs['aria-label']], ['radiogroup', 'Тема']);
+  const inputs = group.children.map((label) => label.find((n) => n.tagName === 'input'));
+  assert.deepEqual(inputs.map((i) => [i.type, i.name, i.value, i.checked]), [['radio', 'pfa-theme', 'system', false], ['radio', 'pfa-theme', 'light', false], ['radio', 'pfa-theme', 'dark', true]]);
+  inputs[1].checked = true;
+  for (const fn of inputs[1].listeners.change) fn();
   assert.deepEqual(calls, ['apply', 'light']);
   app.stop();
 });

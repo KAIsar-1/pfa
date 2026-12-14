@@ -59,8 +59,8 @@ function fakeAuth(status = 'signed_out') {
 function fakeWindow(hash = '') {
   const listeners = new Set();
   const win = {
-    location: { hash }, scrolls: 0, listeners,
-    scrollTo() { win.scrolls += 1; },
+    location: { hash }, scrolls: 0, lastScroll: null, listeners,
+    scrollTo(...args) { win.scrolls += 1; win.lastScroll = args; },
     addEventListener(type, fn) { if (type === 'hashchange') listeners.add(fn); },
     removeEventListener(type, fn) { if (type === 'hashchange') listeners.delete(fn); },
     go(next) { win.location.hash = next; for (const fn of [...listeners]) fn(); },
@@ -185,8 +185,7 @@ test('таблица готова: шапка ведёт на #import и #settin
   const ctx = start({ hash: '#connection' });
   await settle();
   assert.deepEqual(ctx.gated().map((a) => a.attrs.href), ['#import', '#operations']);
-  assert.equal(byClass(ctx.root, 'round').attrs.href, '#settings');
-  assert.equal(ctx.currentLabel(), 'Настройки');
+  assert.equal(byClass(ctx.root, 'round').attrs['aria-label'], 'Закрыть настройки');
   assert.equal(ctx.title(), 'Настройки');
   assert.equal(ctx.sections.imports.length + ctx.sections.operations.length, 0, 'разделы создаются при первом открытии');
   ctx.app.stop();
@@ -199,6 +198,39 @@ test('ссылки каркаса не пересоздаются при пер�
   ctx.win.go('#operations');
   ctx.win.go('#import');
   assert.deepEqual(ctx.gated().map((a, i) => a === before[i]), [true, true]);
+  ctx.app.stop();
+});
+
+test('повторное нажатие на открытый раздел поднимает страницу вверх и не перезагружает список', async () => {
+  const ctx = start();
+  await settle();
+  ctx.win.go('#operations');
+  const link = ctx.gated()[1];
+  const press = (extra = {}) => { const event = { prevented: false, preventDefault() { event.prevented = true; }, ...extra }; for (const fn of link.listeners.click) fn(event); return event.prevented; };
+  const before = ctx.win.scrolls;
+  assert.equal(press(), true);
+  assert.deepEqual([ctx.win.scrolls, ctx.win.lastScroll], [before + 1, [{ top: 0, behavior: 'smooth' }]]);
+  assert.equal(ctx.sections.operations[0].reloads, 0);
+  ctx.win.matchMedia = () => ({ matches: true });
+  press();
+  assert.equal(ctx.win.lastScroll[0].behavior, 'auto', 'с «меньше движения» — без анимации');
+  assert.equal(press({ ctrlKey: true }), false, 'Ctrl+нажатие открывает новую вкладку');
+  ctx.win.go('#import');
+  assert.equal(press(), false, 'из другого раздела — обычный переход');
+  ctx.app.stop();
+});
+
+test('повторное нажатие на «Настройки» возвращает в раздел, откуда их открыли', async () => {
+  const ctx = start();
+  await settle();
+  const gear = byClass(ctx.root, 'round');
+  const state = () => [gear.attrs.href, gear.attrs['aria-label'], gear.attrs['aria-current'], hasClass(gear, 'is-open')];
+  ctx.win.go('#operations');
+  assert.deepEqual(state(), ['#settings', 'Настройки', undefined, false]);
+  ctx.win.go('#settings');
+  assert.deepEqual(state(), ['#operations', 'Закрыть настройки', undefined, true]);
+  ctx.win.go(gear.attrs.href);
+  assert.deepEqual([ctx.title(), ...state()], ['Операции', '#settings', 'Настройки', undefined, false]);
   ctx.app.stop();
 });
 

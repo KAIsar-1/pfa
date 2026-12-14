@@ -595,7 +595,8 @@ export function mountSheetCheck({ root, auth, documentRef = globalThis.document,
     }
     if (view.card.buttons.length) {
       const buttons = make('div', 'btns');
-      for (const spec of view.card.buttons) {
+      // Главная кнопка — крайняя справа: до неё ближе большому пальцу правой руки.
+      for (const spec of [...view.card.buttons].sort((a, b) => (a.kind === 'primary') - (b.kind === 'primary'))) {
         const node = make('button', spec.kind, spec.label);
         node.type = 'button';
         node.disabled = spec.disabled;
