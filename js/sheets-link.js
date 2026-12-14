@@ -54,8 +54,16 @@ export function createSheetsLink({
     ? ({ preview, fileInfo }) => commitImport({ sheetsApi: getApi(), preview, fileInfo, now: now() })
     : undefined;
 
-  // W17: возможные дубликаты и решение по паре (раздел «Операции»).
-  const loadPossibleDuplicates = async () => loadPairs(getApi());
+  // QUEUE-17: всё для «Требуют проверки»; каждый лист читается один раз, хотя дубликатам нужны те же листы.
+  async function loadReview() {
+    const api = getApi();
+    const read = new Map();
+    const readSheet = (name) => { if (!read.has(name)) read.set(name, api.readSheet(name)); return read.get(name); };
+    const [transactions, categories, events, imports] = await Promise.all(['Transactions', 'Categories', 'ChangeLog', 'ImportLog', 'ImportDuplicates'].map(readSheet));
+    const values = (sheet) => sheet.rows.map((row) => row.values);
+    return { rows: transactions.rows, categories: values(categories), events: values(events), imports: values(imports), duplicates: await loadPairs({ readSheet }) };
+  }
+  // W17: решение по возможному дубликату.
   const resolveDuplicate = async ({ duplicateCheckId, decision }) => resolvePossibleDuplicate({ sheetsApi: getApi(), duplicateCheckId, decision, now: now() });
 
   // QUEUE-13: последние импорты и отмена импорта (раздел «Импорт»).
@@ -91,5 +99,5 @@ export function createSheetsLink({
     storeLocal: (id) => storeSpreadsheetId(id),
   });
 
-  return Object.freeze({ config, getApi, rememberAccount, tableSync, loadTransactions, onConfirm, loadPossibleDuplicates, resolveDuplicate, loadRecentImports, cancelImport, editor });
+  return Object.freeze({ config, getApi, rememberAccount, tableSync, loadTransactions, onConfirm, loadReview, resolveDuplicate, loadRecentImports, cancelImport, editor });
 }

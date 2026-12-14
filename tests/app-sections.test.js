@@ -115,6 +115,7 @@ function start({ results = [READY], hash = '', status = 'signed_in', onConfirm, 
   return ctx;
 }
 const byClass = (root, name) => root.find((n) => hasClass(n, name));
+const gearOf = (root) => root.find((n) => hasClass(n, 'round') && !hasClass(n, 'review-link'));
 
 // ---------- чистые функции ----------
 
@@ -185,7 +186,7 @@ test('таблица готова: шапка ведёт на #import и #settin
   const ctx = start({ hash: '#connection' });
   await settle();
   assert.deepEqual(ctx.gated().map((a) => a.attrs.href), ['#import', '#operations']);
-  assert.equal(byClass(ctx.root, 'round').attrs['aria-label'], 'Закрыть настройки');
+  assert.equal(gearOf(ctx.root).attrs['aria-label'], 'Закрыть настройки');
   assert.equal(ctx.title(), 'Настройки');
   assert.equal(ctx.sections.imports.length + ctx.sections.operations.length, 0, 'разделы создаются при первом открытии');
   ctx.app.stop();
@@ -223,7 +224,7 @@ test('повторное нажатие на открытый раздел по�
 test('повторное нажатие на «Настройки» возвращает в раздел, откуда их открыли', async () => {
   const ctx = start();
   await settle();
-  const gear = byClass(ctx.root, 'round');
+  const gear = gearOf(ctx.root);
   const state = () => [gear.attrs.href, gear.attrs['aria-label'], gear.attrs['aria-current'], hasClass(gear, 'is-open')];
   ctx.win.go('#operations');
   assert.deepEqual(state(), ['#settings', 'Настройки', undefined, false]);
@@ -317,12 +318,15 @@ test('«Импорт»: заголовок, видимость, mountImport по
   ctx.app.stop();
 });
 
-test('«Импорт» с готовой записью: onConfirm передаётся из связки как есть', async () => {
-  const onConfirm = async () => ({ importStatus: 'Completed', importedCount: 1, duplicateCount: 0 });
+test('«Импорт» с готовой записью: onConfirm связки получает те же аргументы и возвращает свой ответ', async () => {
+  const answer = { importStatus: 'Completed', importedCount: 1, duplicateCount: 0 };
+  const calls = [];
+  const onConfirm = async (...args) => { calls.push(args); return answer; };
   const ctx = start({ onConfirm });
   await settle();
   ctx.win.go('#import');
-  assert.equal(ctx.sections.imports[0].args.onConfirm, onConfirm);
+  assert.equal(await ctx.sections.imports[0].args.onConfirm({ preview: 1 }), answer);
+  assert.deepEqual(calls, [[{ preview: 1 }]]);
   ctx.app.stop();
 });
 
@@ -614,7 +618,7 @@ test('ui/app.js не знает о токене, сети и хранилища�
   assert.match(source, /from '\.\.\/js\/sheets-link\.js'/);
 });
 
-// ---------- W18: возможные дубликаты в разделе «Операции» ----------
+// ---------- W18: возможные дубликаты на экране «Требуют проверки» (QUEUE-17) ----------
 
 /** Таблица с tx-1, tx-2 и новой tx-3 (та же дата и сумма, что tx-1), записанной как возможный дубликат. */
 function serverWithPossibleDuplicate() {
@@ -637,26 +641,28 @@ function serverWithPossibleDuplicate() {
 const reviewCard = (root) => root.find((n) => String(n.className).includes('duplicates-review'));
 const button = (root, text) => root.find((n) => n.tagName === 'button' && n.textContent === text);
 
-test('W18: «Операции» показывают пару возможных дубликатов; «Дубликат» исключает новую операцию из списка', async () => {
+test('W18: «Требуют проверки» показывают пару возможных дубликатов; «Дубликат» исключает новую операцию из списка', async () => {
   const { server, sheet } = serverWithPossibleDuplicate();
   const ctx = startReal(server);
   await settle();
-  ctx.win.go('#operations');
+  ctx.win.go('#review');
   await settle();
   const card = reviewCard(ctx.root);
   assert.equal(card.hidden, false);
   assert.match(textOf(card), /Ждут решения: 1/);
   assert.match(textOf(card).replace(/\u00A0/g, " "), /Новая 01\.12\.2026 −1 250,00 ₸ Другое описание/);
   assert.match(textOf(card).replace(/\u00A0/g, " "), /Уже была 01\.12\.2026 −1 250,00 ₸ Тестовая покупка/);
-  assert.match(textOf(ctx.root), /Найдено операций: 3/);
+  assert.equal(byClass(ctx.root, 'review-link').hidden, false);
   button(ctx.root, 'Дубликат — исключить новую').click();
   await settle();
   const statusCol = SHEET_SCHEMAS.Transactions.indexOf('Status');
   assert.equal(sheet('Transactions')[3][statusCol], 'Archived');
   assert.equal(sheet('ImportDuplicates')[1][SHEET_SCHEMAS.ImportDuplicates.indexOf('Decision')], 'Duplicate');
   assert.equal(card.hidden, true);
+  assert.doesNotMatch(textOf(ctx.root), /Другое описание/);
+  ctx.win.go('#operations');
+  await settle();
   assert.match(textOf(ctx.root), /Найдено операций: 2/);
-  assert.doesNotMatch(textOf(ctx.root.find((n) => String(n.className).includes('operations-section'))), /Другое описание/);
   ctx.app.stop();
 });
 
@@ -664,7 +670,7 @@ test('W18: «Не дубликат» оставляет обе операции 
   const { server, sheet } = serverWithPossibleDuplicate();
   const ctx = startReal(server);
   await settle();
-  ctx.win.go('#operations');
+  ctx.win.go('#review');
   await settle();
   const before = JSON.stringify(sheet('Transactions'));
   button(ctx.root, 'Не дубликат').click();
@@ -672,7 +678,7 @@ test('W18: «Не дубликат» оставляет обе операции 
   assert.equal(sheet('ImportDuplicates')[1][SHEET_SCHEMAS.ImportDuplicates.indexOf('Decision')], 'NotDuplicate');
   assert.equal(JSON.stringify(sheet('Transactions')), before);
   assert.equal(reviewCard(ctx.root).hidden, true);
-  assert.match(textOf(ctx.root), /Найдено операций: 3/);
+  assert.match(textOf(ctx.root), /Другое описание/, 'расход без категории остаётся вопросом');
   assert.equal(server.writes().length, 1);
   ctx.app.stop();
 });
@@ -681,7 +687,7 @@ test('W18: ошибка записи решения показывается у 
   const { server, sheet } = serverWithPossibleDuplicate();
   const ctx = startReal(server);
   await settle();
-  ctx.win.go('#operations');
+  ctx.win.go('#review');
   await settle();
   server.fail('update', { status: 403, times: 1 });
   button(ctx.root, 'Не дубликат').click();
@@ -694,16 +700,16 @@ test('W18: ошибка записи решения показывается у 
   ctx.app.stop();
 });
 
-test('W18: без пар Pending блок скрыт; список читается до блока дубликатов', async () => {
+test('W18: без пар Pending блок скрыт; каждый лист читается один раз', async () => {
   const server = readyServerWithRows();
   const ctx = startReal(server);
   await settle();
-  ctx.win.go('#operations');
+  ctx.win.go('#review');
   await settle();
   assert.equal(reviewCard(ctx.root).hidden, true);
   const reads = server.log.filter((e) => e.kind === 'valuesGet').map((e) => decodeURIComponent(e.url).match(/'?([A-Za-z]+)'?!/)?.[1]);
-  assert.equal(reads[0], 'Transactions');
   assert.ok(reads.includes('ImportDuplicates'));
+  assert.equal(reads.filter((name) => name === 'Transactions').length, 2, 'при входе и при открытии экрана, а не по разу на каждую часть');
   ctx.app.stop();
 });
 
@@ -711,7 +717,7 @@ test('W18: двойной клик и перезагрузка списка во
   const { server, sheet } = serverWithPossibleDuplicate();
   const ctx = startReal(server);
   await settle();
-  ctx.win.go('#operations');
+  ctx.win.go('#review');
   await settle();
   const release = server.hold('update');
   const keep = button(ctx.root, 'Не дубликат');
@@ -721,7 +727,7 @@ test('W18: двойной клик и перезагрузка списка во
   await settle();
   ctx.win.go('#import');
   await settle();
-  ctx.win.go('#operations');
+  ctx.win.go('#review');
   await settle();
   const rebuilt = button(ctx.root, 'Не дубликат');
   assert.equal(rebuilt.disabled, true);

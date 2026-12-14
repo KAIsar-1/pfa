@@ -12,6 +12,7 @@
 // - операция импорта связана с переводом (TransferID).
 // Сеть и токен этот модуль не знает: всё через sheetsApi.
 import { stableUuid, IMPORT_LOCK_NAME, WARNINGS_LIMIT } from './import-commit.js';
+import { REVIEWED } from './change-history.js';
 
 export const RECENT_IMPORTS_LIMIT = 10;
 const FINISHED = new Set(['Completed', 'CompletedWithWarnings']);
@@ -36,6 +37,7 @@ function describe({ log, transactions, duplicates, changeLog }) {
   const statusById = new Map(log.rows.map(({ values }) => [text(values.ImportID), text(values.ImportStatus)]));
   const logById = new Map(log.rows.map(({ values }) => [text(values.ImportID), values]));
   const archivedIds = new Set(transactions.rows.filter(({ values }) => values.Status === 'Archived').map(({ values }) => text(values.TransactionID)));
+  const retyped = new Set(changeLog.rows.filter(({ values }) => values.Field === 'Type' && text(values.Reason).startsWith('USER_')).map(({ values }) => text(values.TransactionID)));
   const label = (values) => [text(values?.Filename) || 'без имени файла', text(values?.ImportDate).slice(0, 10)].filter(Boolean).join(', ');
   return log.rows
     .filter(({ values }) => LISTED.has(text(values.ImportStatus)))
@@ -61,7 +63,7 @@ function describe({ log, transactions, duplicates, changeLog }) {
         } else if (dependent) {
           block = { code: 'LATER_IMPORT_DEPENDS', message: `Более поздний импорт (${label(logById.get(text(dependent.values.ImportID)))}) не записал операции как дубли операций этого импорта. Сначала отмените его.` };
         } else if (confirmed.some((row) => text(row.values.TransferID).trim())) {
-          block = { code: 'TRANSFER_LINKED', message: 'Операция этого импорта связана с переводом. Сначала снимите связь в таблице.' };
+          block = { code: 'TRANSFER_LINKED', message: 'Операция этого импорта связана с переводом. Сначала снимите связь в карточке операции.' };
         }
       }
       return {
@@ -73,8 +75,8 @@ function describe({ log, transactions, duplicates, changeLog }) {
         status,
         operationCount: confirmed.length,
         archivedCount: own.length - confirmed.length,
-        // QUEUE-16: импорт категорию и комментарий не ставит, значит, они внесены пользователем
-        editedCount: confirmed.filter((row) => text(row.values.CategoryID) || text(row.values.Comment)).length,
+        // QUEUE-16, 17: импорт эти поля не ставит, значит, они внесены пользователем; смена типа видна только в истории
+        editedCount: confirmed.filter(({ values: own }) => text(own.CategoryID) || text(own.Comment) || text(own.RelatedTransactionID) || text(own.RelationshipStatus) === REVIEWED || retyped.has(text(own.TransactionID))).length,
         cancelPending,
         canCancel: FINISHED.has(status) && !block,
         block,

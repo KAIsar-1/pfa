@@ -121,7 +121,7 @@ async function archiveTransaction(sheetsApi, transactionId, changedAt) {
   const tx = matches[0].values;
   if (tx.Status === 'Archived') return { archived: false };
   if (text(tx.TransferID).trim()) {
-    throw new DuplicateReviewError('TRANSFER_LINKED', 'Операция связана с переводом: сначала снимите связь в таблице.');
+    throw new DuplicateReviewError('TRANSFER_LINKED', 'Операция связана с переводом: сначала снимите связь в карточке операции.');
   }
   if (tx.Status !== 'Confirmed') {
     throw new DuplicateReviewError('STATUS_CONFLICT', 'Исключить можно только подтверждённую операцию.');

@@ -1,24 +1,34 @@
 /**
- * QUEUE-16 (W42–W45): карточка операции, выбор категории и действия с выбранными.
+ * QUEUE-16, 17: карточка операции, тип, категория, связь перевода, покупка для возврата и действия с выбранными.
  *
  * createOperationEditor({ dialogs, editor, state, onApplied, onCategories, onStale, focusItem, newId })
  *   editor — js/sheets-link.js: { edit, seedCategories, createCategory }; сети и входа модуль не знает.
  *   state() -> { items, categories, events, imports, labels } — то, что сейчас показано.
  *   onApplied(result) — записано; onCategories(rows) — лист Categories изменился; onStale() — список нужно перечитать.
  */
-import { editBlock } from '../js/transaction-edit.js';
-import { EDIT_REASON, appliedEvents, isManualCategory } from '../js/change-history.js';
-import { DASH, categoryLook, fold, hasCategory, isEditable, ofOperations, plural, similarTo } from './operations-model.js';
+import { editBlock, pairTransferId } from '../js/transaction-edit.js';
+import { EDIT_REASON, REVIEWED, appliedEvents, isManualCategory } from '../js/change-history.js';
+import { DASH, categoryLook, fold, hasCategory, isEditable, isLinked, ofOperations, plural, similarTo, typeChanges, typeLabel, typeOptions } from './operations-model.js';
+import { pairFinder, purchasesFor, usableItems } from './review-model.js';
 
 const COMMENT_MAX = 500;
 const NAME_MAX = 40;
-const FIELD = { CategoryID: 'Категория', Comment: 'Комментарий', Status: 'Учёт' };
+const PURCHASES_SHOWN = 30;
+const FIELD = { CategoryID: 'Категория', Comment: 'Комментарий', Status: 'Учёт', Type: 'Тип', TransferID: 'Вторая сторона перевода', RelatedTransactionID: 'Покупка', RelationshipStatus: 'Проверка' };
+const TYPE_NAMES = { Transfer: 'Перевод между своими счетами' };
+const TYPE_NOTES = {
+  Transfer: 'Не считается ни расходом, ни доходом.',
+  Refund: 'Уменьшает расходы по категории покупки. Доходом не считается.',
+};
 const REASON_TEXT = {
   [EDIT_REASON.MANUAL]: 'изменено вручную',
   [EDIT_REASON.SIMILAR]: 'вместе с похожими',
   [EDIT_REASON.EXCLUDE]: 'исключена вручную',
   [EDIT_REASON.RESTORE]: 'возвращена в учёт',
   [EDIT_REASON.UNDO]: 'возврат прежнего значения',
+  [EDIT_REASON.REVIEW]: 'ответ в «Требуют проверки»',
+  [EDIT_REASON.LINK]: 'перевод связан',
+  [EDIT_REASON.UNLINK]: 'связь снята',
 };
 const cell = (value) => (value == null ? '' : String(value));
 const cleanText = (value) => cell(value).replace(/\s+/g, ' ').trim();
@@ -57,7 +67,7 @@ export function createOperationEditor({ dialogs, editor, state, onApplied, onCat
 
   /**
    * Записать и показать итог. view — окно, из которого начали, или null (отмена из уведомления).
-   * Повтор отправляет то же действие с тем же ключом: двойных записей не будет.
+   * Повтор отправляет то же действие с тем же ключом: двойных записей не будет. Промис: записано ли с первого раза.
    */
   function save(view, { items, reason, message, undoable = true }) {
     const attempt = { items, reason, operationId: newId(), now: new Date().toISOString() };
@@ -70,7 +80,7 @@ export function createOperationEditor({ dialogs, editor, state, onApplied, onCat
         result = await editor.edit(attempt);
       } catch (error) {
         showFailure(error);
-        return;
+        return false;
       }
       onApplied(result);
       view?.close();
@@ -85,6 +95,7 @@ export function createOperationEditor({ dialogs, editor, state, onApplied, onCat
         }),
       } : null;
       dialogs.toast(message, { action: undo });
+      return true;
     };
     const showFailure = (error) => {
       const text = errorText(error, 'Не удалось записать изменение.');
@@ -98,7 +109,7 @@ export function createOperationEditor({ dialogs, editor, state, onApplied, onCat
         retry ? button('primary', 'Повторить', run) : button('primary', 'Обновить список', () => { view.close(); onStale(); }),
       ]);
     };
-    run();
+    return run();
   }
 
   const change = (item, changes, reason) => ({ transactionId: item.id, expectedUpdatedAt: item.values.UpdatedAt, changes, ...(reason ? { reason } : {}) });
@@ -200,15 +211,78 @@ export function createOperationEditor({ dialogs, editor, state, onApplied, onCat
     view.setBody([field, options]);
   }
 
+  // ---- связь перевода и покупка для возврата ----
+
+  const accountOf = (item) => state().labels.get(item.accountKey) ?? DASH;
+  function itemOption(item, onClick, note = '') {
+    const option = button('cat-opt item-opt', undefined, onClick);
+    const text = make('span', 'op-text');
+    text.append(make('span', 'operation-desc', item.description), make('small', null, `${item.dateText}, ${accountOf(item)}`));
+    if (note) text.append(make('small', 'item-warn', note));
+    option.append(text, make('span', 'operation-amount', item.amount ? item.amount.text : DASH));
+    return option;
+  }
+
+  /** Записать две операции как стороны одного перевода. Доход второй стороны становится переводом. */
+  function linkPair(view, one, two) {
+    const [debit, credit] = one.signed < 0 ? [one, two] : [two, one];
+    const TransferID = pairTransferId(debit.id, credit.id);
+    const items = [debit, credit].map((item) => {
+      const changes = typeChanges(item, 'Transfer');
+      delete changes.RelationshipStatus;
+      if (cell(item.values.RelationshipStatus) === REVIEWED) changes.RelationshipStatus = '';
+      return change(item, { ...changes, TransferID });
+    });
+    return save(view, { items, reason: EDIT_REASON.LINK, message: 'Перевод связан' });
+  }
+
+  function pickPair(item, options, onPick) {
+    const view = dialogs.open({ title: 'Вторая сторона перевода' });
+    const list = make('div', 'cat-list');
+    list.append(...options.map((other) => itemOption(other, () => { view.close(); onPick(other); }, other.type === 'Income' ? 'Сейчас считается доходом, станет переводом.' : '')));
+    view.setBody([make('p', 'muted', 'Другой ваш счёт, та же сумма, разница не больше 3 дней.'), list]);
+  }
+
+  /** Выбрать покупку, за которую вернули деньги. onNone — ответ «покупки в приложении нет». */
+  function pickPurchase(refund, { onPick, onNone = null }) {
+    const { items, events, imports } = state();
+    const purchases = purchasesFor(refund, usableItems(items, { events, imports }));
+    const field = make('input', 'field');
+    field.type = 'search';
+    field.placeholder = 'Описание, сумма или дата';
+    field.setAttribute('aria-label', 'Найти покупку');
+    const list = make('div', 'cat-list');
+    const draw = () => {
+      const query = fold(field.value);
+      const compact = query.replace(/\s/g, '').replace('.', ',');
+      const found = purchases.filter((item) => !query || fold(`${item.description} ${item.dateText}`).includes(query) || cell(item.amount?.text).replace(/\s/g, '').includes(compact));
+      const nodes = found.slice(0, PURCHASES_SHOWN).map((item) => itemOption(item, () => { view.close(); onPick(item); },
+        Math.abs(item.signed ?? 0) < Math.abs(refund.signed ?? 0) ? 'Меньше возврата: в расчёт пойдёт только сумма покупки.' : ''));
+      if (!found.length) nodes.push(make('p', 'muted', purchases.length ? 'Ничего не найдено.' : 'На этом счёте нет расходов до даты возврата.'));
+      if (found.length > PURCHASES_SHOWN) nodes.push(make('p', 'muted tiny', `Показаны первые ${PURCHASES_SHOWN} из ${found.length}. Уточните поиск.`));
+      list.replaceChildren(...nodes);
+    };
+    field.addEventListener('input', draw);
+    const view = dialogs.open({
+      title: 'За что вернули деньги', body: [field, list],
+      foot: (own) => (onNone ? button('secondary', 'Покупки нет в списке', () => { own.close(); onNone(); }) : null),
+    });
+    draw();
+  }
+
   // ---- карточка операции ----
 
   function openCard(item) {
     const { items, categories, imports, labels } = state();
     const block = blockOf(item);
     const readOnly = item.archived || Boolean(block);
-    const similar = hasCategory(item) && !readOnly ? similarTo(item, items).filter((entry) => !blockOf(entry)) : [];
+    const linked = isLinked(item);
+    const types = readOnly || linked ? [] : typeOptions(item);
+    const similar = types.length ? similarTo(item, items).filter((entry) => !blockOf(entry) && !isLinked(entry)) : [];
     const manual = new Set(similar.filter(isManual));
     let category = item.categoryId;
+    let type = item.type;
+    let purchaseId = cell(item.values.RelatedTransactionID);
 
     const body = [
       make('div', `ed-amount${item.amount?.kind === 'credit' ? ' is-credit' : ''}`, item.amount ? item.amount.text : DASH),
@@ -224,9 +298,34 @@ export function createOperationEditor({ dialogs, editor, state, onApplied, onCat
     manualBox.label.className = 'check is-nested';
     manualBox.label.hidden = true;
 
-    if (hasCategory(item)) {
+    const typeNote = make('p', 'muted tiny');
+    if (types.length) {
+      const wrap = make('label', 'fieldset');
+      const select = make('select', 'field');
+      select.replaceChildren(...types.map((key) => {
+        const option = make('option', null, TYPE_NAMES[key] ?? typeLabel(key));
+        option.value = key;
+        return option;
+      }));
+      select.value = type;
+      select.addEventListener('change', () => { type = select.value; syncType(); });
+      wrap.append(make('span', null, 'Тип'), select);
+      body.push(wrap);
+    } else {
+      body.push(pair('Тип', typeLabel(item.type)));
+    }
+    body.push(typeNote);
+
+    const purchaseWrap = make('div', 'fieldset');
+    const purchaseButton = button('field cat-field', undefined, () => pickPurchase(item, { onPick: (found) => { purchaseId = found.id; syncType(); purchaseButton.focus?.(); } }));
+    purchaseButton.disabled = readOnly;
+    purchaseWrap.append(make('span', null, 'Покупка, за которую вернули деньги'), purchaseButton);
+
+    let categoryWrap = null;
+    if (types.length ? types.some((key) => hasCategory({ type: key })) : hasCategory(item)) {
       const wrap = make('div', 'fieldset');
-      const pick = button('field cat-field', undefined, () => pickCategory({ title: 'Категория', type: item.type, current: category, onPick: (id) => { category = id; paint(); pick.focus?.(); } }));
+      categoryWrap = wrap;
+      const pick = button('field cat-field', undefined, () => pickCategory({ title: 'Категория', type, current: category, onPick: (id) => { category = id; paint(); pick.focus?.(); } }));
       const paint = () => {
         const arrow = make('span', 'chev', '▾');
         arrow.setAttribute('aria-hidden', 'true');
@@ -236,11 +335,25 @@ export function createOperationEditor({ dialogs, editor, state, onApplied, onCat
       paint();
       wrap.append(make('span', null, 'Категория'), pick);
       body.push(wrap);
-      if (similar.length) body.push(similarBox.label);
-      if (manual.size) body.push(manualBox.label);
-    } else {
-      body.push(make('p', 'muted tiny', item.type === 'Transfer' || item.type === 'Refund' ? 'У переводов и возвратов категории нет.' : 'Категория есть только у расходов и доходов.'));
     }
+    body.push(purchaseWrap);
+    if (similar.length) body.push(similarBox.label);
+    if (manual.size) body.push(manualBox.label);
+    if (item.type === 'Transfer') body.push(transferBlock(item, readOnly, () => view));
+
+    /** Показать поля, которые есть у выбранного типа. */
+    function syncType() {
+      typeNote.textContent = TYPE_NOTES[type] ?? '';
+      typeNote.hidden = !TYPE_NOTES[type];
+      if (categoryWrap) categoryWrap.hidden = !hasCategory({ type });
+      purchaseWrap.hidden = type !== 'Refund';
+      similarBox.label.hidden = type === 'Refund'; // у каждого возврата своя покупка
+      const purchase = purchaseId ? items.find((entry) => entry.id === purchaseId) : null;
+      const arrow = make('span', 'chev', '▾');
+      arrow.setAttribute('aria-hidden', 'true');
+      purchaseButton.replaceChildren(make('span', purchaseId ? null : 'muted', purchase ? `${purchase.description}, ${purchase.dateText}, ${purchase.amount?.text ?? DASH}` : purchaseId ? 'Покупки нет в таблице' : 'Выберите покупку'), arrow);
+    }
+    syncType();
 
     const commentWrap = make('label', 'fieldset');
     const comment = make('input', 'field');
@@ -273,17 +386,50 @@ export function createOperationEditor({ dialogs, editor, state, onApplied, onCat
     function submit() {
       const own = {};
       const text = cleanText(comment.value);
-      if (category !== item.categoryId) own.CategoryID = category;
+      const withCategory = hasCategory({ type });
+      if (type !== item.type) Object.assign(own, typeChanges(item, type));
+      if (withCategory && category !== item.categoryId) own.CategoryID = category;
+      if (type === 'Refund' && purchaseId && purchaseId !== cell(item.values.RelatedTransactionID)) {
+        own.RelatedTransactionID = purchaseId;
+        if (cell(item.values.RelationshipStatus) === REVIEWED) own.RelationshipStatus = '';
+      }
       if (text !== cleanText(item.comment)) own.Comment = text;
-      const together = similarBox.input.checked === true && category
-        ? similar.filter((entry) => entry.categoryId !== category && (!manual.has(entry) || manualBox.input.checked === true)) : [];
-      const list = [...(Object.keys(own).length ? [change(item, own)] : []), ...together.map((entry) => change(entry, { CategoryID: category }, EDIT_REASON.SIMILAR))];
+      const common = (entry) => ({
+        ...(type !== item.type ? typeChanges(entry, type) : {}),
+        ...(withCategory && category && entry.categoryId !== category ? { CategoryID: category } : {}),
+      });
+      const together = similarBox.input.checked === true && type !== 'Refund'
+        ? similar.filter((entry) => typeOptions(entry).includes(type) && (!manual.has(entry) || manualBox.input.checked === true) && Object.keys(common(entry)).length) : [];
+      const list = [...(Object.keys(own).length ? [change(item, own)] : []), ...together.map((entry) => change(entry, common(entry), EDIT_REASON.SIMILAR))];
       if (!list.length) { view.close(); return; }
       save(view, {
         items: list, reason: EDIT_REASON.MANUAL,
-        message: together.length ? `Категория «${categoryLook(state().categories, category).text}» у ${ofOperations(together.length + 1)}` : 'Операция сохранена',
+        message: !together.length ? 'Операция сохранена'
+          : type !== item.type ? `Тип «${typeLabel(type)}» у ${ofOperations(together.length + 1)}`
+            : `Категория «${categoryLook(state().categories, category).text}» у ${ofOperations(together.length + 1)}`,
       });
     }
+  }
+
+  /** Вторая сторона перевода: показать и снять связь или связать, если подходящая операция есть. */
+  function transferBlock(item, readOnly, getView) {
+    const { items, events, imports } = state();
+    const box = make('div', 'ed-sec');
+    box.append(make('h3', null, 'Вторая сторона'));
+    if (isLinked(item)) {
+      const other = items.find((entry) => entry !== item && cell(entry.values.TransferID) === cell(item.values.TransferID));
+      box.append(make('p', null, other ? `${other.description}, ${other.dateText}, ${accountOf(other)}, ${other.amount?.text ?? DASH}` : 'Операции нет в таблице.'));
+      if (!readOnly) {
+        box.append(button('secondary', 'Снять связь', () => save(getView(), {
+          items: [item, other].filter(Boolean).map((entry) => change(entry, { TransferID: '' })), reason: EDIT_REASON.UNLINK, message: 'Связь снята',
+        })));
+      }
+      return box;
+    }
+    const options = readOnly ? [] : pairFinder(usableItems(items, { events, imports }), events)(item, { all: true });
+    box.append(make('p', 'muted tiny', options.length ? 'Есть подходящая операция на другом счёте.' : 'Не связана. Если загрузить выписку другого вашего счёта, приложение найдёт подходящую операцию.'));
+    if (options.length) box.append(button('secondary', 'Выбрать и связать', () => pickPair(item, options, (other) => linkPair(getView(), item, other))));
+    return box;
   }
 
   function notice(title, text) {
@@ -301,6 +447,10 @@ export function createOperationEditor({ dialogs, editor, state, onApplied, onCat
     const show = (field, value) => {
       if (field === 'CategoryID') return value ? categoryLook(state().categories, value).text : 'без категории';
       if (field === 'Status') return value === 'Archived' ? 'исключена' : 'учитывается';
+      if (field === 'Type') return typeLabel(value).toLocaleLowerCase('ru');
+      if (field === 'TransferID') return value ? 'связана' : 'не связана';
+      if (field === 'RelatedTransactionID') return value ? state().items.find((entry) => entry.id === value)?.description ?? 'выбрана' : 'не выбрана';
+      if (field === 'RelationshipStatus') return value === REVIEWED ? 'проверено' : 'не отмечено';
       return value ? `«${value}»` : 'пусто';
     };
     const seen = new Set();
@@ -311,8 +461,8 @@ export function createOperationEditor({ dialogs, editor, state, onApplied, onCat
         make('small', null, `${timeText(event.ChangedAt)}, ${reasonText(event.Reason)}`));
       const latest = !seen.has(event.Field);
       seen.add(event.Field);
-      // «Исключить» и «Вернуть в учёт» — отдельные кнопки карточки; отмену второй раз не отменяем.
-      if (latest && !readOnly && event.Field !== 'Status' && event.Reason !== EDIT_REASON.UNDO) {
+      // У учёта, типа и связей свои поля и кнопки в карточке; отмену второй раз не отменяем.
+      if (latest && !readOnly && (event.Field === 'Comment' || (event.Field === 'CategoryID' && hasCategory(item))) && event.Reason !== EDIT_REASON.UNDO) {
         row.append(button('linkish', 'Вернуть прежнее', () => save(getView(), { items: [change(item, { [event.Field]: from })], reason: EDIT_REASON.UNDO, message: 'Прежнее значение возвращено', undoable: false })));
       }
       list.append(row);
@@ -404,6 +554,47 @@ export function createOperationEditor({ dialogs, editor, state, onApplied, onCat
     });
   }
 
+  function bulkType(list) {
+    const { usable, skipped } = split(list);
+    const free = usable.filter((item) => !isLinked(item) && typeOptions(item).length);
+    const locked = list.length - free.length;
+    if (!free.length) { info('Тип изменить нельзя', skipped === list.length ? LOCKED : 'Связанным переводам сначала нужно снять связь в карточке.'); return; }
+    const debits = free.some((item) => item.signed < 0);
+    const credits = free.some((item) => item.signed > 0);
+    const plain = debits && credits ? 'Списания — расход, поступления — доход' : debits ? 'Расход' : 'Доход';
+    const options = [['plain', plain, (item) => (item.values.Direction === 'Debit' ? 'Expense' : 'Income')], ['transfer', TYPE_NAMES.Transfer, () => 'Transfer']];
+    let chosen = null;
+    const note = make('p', 'muted tiny');
+    const box = make('div');
+    box.setAttribute('role', 'radiogroup');
+    box.setAttribute('aria-label', 'Тип');
+    const plan = () => free.map((item) => [item, chosen(item)]).filter(([item, type]) => type !== item.type);
+    box.append(...options.map(([key, label, typeOf]) => {
+      const row = make('label', 'radio');
+      const input = make('input');
+      input.type = 'radio';
+      input.name = 'bulk-type';
+      input.value = key;
+      input.addEventListener('change', () => {
+        chosen = typeOf;
+        const lost = plan().filter(([item, type]) => item.categoryId && type === 'Transfer').length;
+        note.textContent = lost ? `Категория снимется у ${ofOperations(lost)}: у переводов её нет.` : '';
+      });
+      row.append(input, make('span', null, label));
+      return row;
+    }));
+    dialogs.open({
+      title: `Тип для ${ofOperations(free.length)}`,
+      body: [box, note, skippedNote(locked, 'Они исключены, связаны с переводом, или их импорт не завершён.')],
+      foot: (view) => [button('secondary', 'Отмена', view.close), button('primary', 'Изменить', () => {
+        if (!chosen) { view.say('Выберите тип.'); return; }
+        const next = plan();
+        if (!next.length) { view.say('У выбранных операций этот тип уже стоит.'); return; }
+        save(view, { items: next.map(([item, type]) => change(item, typeChanges(item, type))), reason: EDIT_REASON.MANUAL, message: `Тип изменён у ${ofOperations(next.length)}` });
+      })],
+    });
+  }
+
   /** card — карточка, из которой исключают: закрывается вместе с подтверждением. */
   function exclude(list, card = null) {
     const { usable, skipped } = split(list);
@@ -425,5 +616,5 @@ export function createOperationEditor({ dialogs, editor, state, onApplied, onCat
     });
   }
 
-  return Object.freeze({ openCard, bulkCategory, bulkComment, exclude, tag });
+  return Object.freeze({ openCard, bulkCategory, bulkComment, bulkType, exclude, tag, save, change, linkPair, pickCategory, pickPurchase });
 }

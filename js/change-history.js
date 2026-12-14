@@ -8,8 +8,13 @@ export const EDIT_REASON = Object.freeze({
   EXCLUDE: 'USER_EXCLUDED',
   RESTORE: 'USER_RESTORED',
   UNDO: 'USER_UNDO',
+  REVIEW: 'USER_REVIEWED',       // QUEUE-17: ответ в «Требуют проверки»
+  LINK: 'USER_LINKED_TRANSFER',
+  UNLINK: 'USER_UNLINKED_TRANSFER',
 });
-export const EDITABLE_FIELDS = Object.freeze(['CategoryID', 'Comment', 'Status']);
+export const EDITABLE_FIELDS = Object.freeze(['CategoryID', 'Comment', 'Status', 'Type', 'TransferID', 'RelatedTransactionID', 'RelationshipStatus']);
+/** Значение RelationshipStatus: пользователь ответил, что второй стороны перевода или покупки в таблице нет. */
+export const REVIEWED = 'Reviewed';
 const text = (value) => (value == null ? '' : String(value));
 
 /** События операции, которые действительно привели к текущему значению поля; новые сверху. */

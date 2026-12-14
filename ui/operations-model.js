@@ -3,6 +3,8 @@
  * Суммы — целые тиыны, валюты никогда не складываются между собой.
  */
 import { resolveRefunds } from '../js/calculations.js';
+import { REVIEWED } from '../js/change-history.js';
+import { TYPES_BY_DIRECTION } from '../js/transaction-edit.js';
 
 export const DASH = '—';
 const NBSP = '\u00A0';
@@ -111,6 +113,28 @@ export function toItem(entry) {
 
 /** Категория есть только у расходов и доходов. */
 export const hasCategory = (item) => item.type === 'Expense' || item.type === 'Income';
+/** Типы, между которыми пользователь может выбрать; пусто — тип этой операции не меняется. */
+export function typeOptions(item) {
+  const types = TYPES_BY_DIRECTION[item.values.Direction] ?? [];
+  return types.includes(item.type) ? types : [];
+}
+export const isLinked = (item) => cell(item.values.TransferID).trim() !== '';
+
+/**
+ * Поля, которые меняются вместе с типом: категория есть только у расходов и доходов, покупка — только у возврата.
+ * «Перевод», выбранный пользователем, — уже ответ, поэтому он сразу отмечен как проверенный.
+ */
+export function typeChanges(item, type) {
+  const changes = {};
+  const put = (field, value) => { if (cell(item.values[field]) !== value) changes[field] = value; };
+  put('Type', type);
+  if (type !== 'Expense' && type !== 'Income') put('CategoryID', '');
+  if (type !== 'Refund') put('RelatedTransactionID', '');
+  if (type === 'Transfer') put('RelationshipStatus', REVIEWED);
+  else if (cell(item.values.RelationshipStatus) === REVIEWED) put('RelationshipStatus', '');
+  return changes;
+}
+
 /** Без ключа или времени изменения строку нельзя безопасно записать. */
 export const isEditable = (item) => item.id !== '' && typeof item.values.UpdatedAt === 'string' && item.values.UpdatedAt !== '';
 
@@ -222,11 +246,12 @@ export function sumText(list) {
   return [...sums].map(([currency, minor]) => formatSigned(minor, currency)).join(', ');
 }
 
+export const descriptionKey = (item) => fold(item.values.NormalizedDescription || item.values.Description);
+
 /** Учитываемые операции с тем же описанием и типом. */
 export function similarTo(item, items) {
-  const key = (entry) => fold(entry.values.NormalizedDescription || entry.values.Description);
-  const own = key(item);
-  return own ? items.filter((entry) => entry !== item && !entry.archived && entry.type === item.type && key(entry) === own) : [];
+  const own = descriptionKey(item);
+  return own ? items.filter((entry) => entry !== item && !entry.archived && entry.type === item.type && descriptionKey(entry) === own) : [];
 }
 
 /** 1 операция, 2 операции, 5 операций. */

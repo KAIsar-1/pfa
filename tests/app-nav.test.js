@@ -33,6 +33,7 @@ async function start({ ready, hash = '#operations', theme, expiresAt }) {
   return { app, nav, root, items: nav.find((n) => n.tagName === 'ul').children };
 }
 const byClass = (root, name) => root.find((n) => hasClass(n, name));
+const gearOf = (root) => root.find((n) => hasClass(n, 'round') && !hasClass(n, 'review-link'));
 const icon = (li) => li.find((n) => n.tagName === 'svg');
 
 test('меню: один список с подписью «Разделы PFA», у каждого пункта иконка и подпись', async () => {
@@ -53,7 +54,7 @@ test('текущий раздел отмечен aria-current один раз; �
   const current = items[1].find((n) => n.tagName === 'a');
   assert.deepEqual([current.attrs.href, current.attrs['aria-current'], current.attrs['aria-disabled']], ['#operations', 'page', undefined]);
   assert.equal(byClass(root, 'hdr-import').attrs['aria-current'], undefined);
-  assert.equal(byClass(root, 'round').attrs['aria-current'], undefined);
+  assert.equal(gearOf(root).attrs['aria-current'], undefined);
   const soon = byClass(items[0], 'nav-soon');
   assert.equal(soon.tagName, 'span');
   assert.equal(soon.attrs.title, 'Раздел появится в следующих обновлениях');
@@ -67,7 +68,7 @@ test('таблица не готова: «Операции» и «Загрузи
     assert.equal(link.attrs['aria-disabled'], 'true');
     assert.equal(link.attrs.title, 'Станет доступно, когда таблица подготовлена');
   }
-  assert.equal(byClass(root, 'round').attrs.href, '#settings', 'настройки открыты всегда');
+  assert.equal(gearOf(root).attrs.href, '#settings', 'настройки открыты всегда');
   app.stop();
 });
 

@@ -93,7 +93,22 @@ button.opc{user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;
 .toast>span{flex:1;min-width:0;min-height:44px;display:flex;align-items:center}
 .toast-action{border:0;background:var(--accent);color:var(--on-accent);font-weight:700}.toast .round,.toast .round:hover{border:0;background:none;color:inherit}
 
-/* W18: возможные дубликаты над списком операций */
+/* QUEUE-17: «Требуют проверки» */
+.review-bar{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;max-width:820px;margin-bottom:14px}
+.tabs{display:flex;flex-wrap:wrap;gap:6px;min-width:0}
+.tab{gap:8px;padding:0 14px;border-radius:999px;background:var(--card);font-size:13px}.tab:hover{border-color:var(--accent)}
+.tab.is-on{background:var(--soft);border-color:var(--accent);color:var(--accent);font-weight:700}.tab-count{color:var(--muted);font-weight:400;font-variant-numeric:tabular-nums}.tab.is-on .tab-count{color:inherit}
+.review-card{max-width:820px}.review-section .duplicates-review{max-width:820px}
+.review-card h2{overflow-wrap:anywhere}.review-card .section-head{align-items:flex-start}.review-card .section-head h2:focus{outline:none}.review-card h2{scroll-margin:100px 0}
+.review-card>.tiny{margin:12px 0 0}
+.review-row{display:flex;align-items:center;gap:12px;min-height:44px;padding:6px 0;border-bottom:1px solid var(--line)}.review-row:last-child{border-bottom:0}label.review-row{cursor:pointer}
+.review-more{min-height:44px}
+.review-pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.review-side{display:grid;gap:4px;align-content:start;padding:12px 14px;border:1px solid var(--line);border-radius:12px;background:var(--bg)}
+.review-card .field{width:100%;background:var(--bg)}.review-card .cat-field{justify-content:space-between;font-weight:400;text-align:left}
+.item-opt{justify-content:space-between}.item-warn{color:var(--warn)}
+
+/* W18: возможные дубликаты */
 .duplicates-list{display:grid;gap:10px;margin-top:12px}
 .duplicate-tx{display:flex;flex-wrap:wrap;gap:4px 12px;align-items:baseline}
 .duplicate-label{font-weight:600;min-width:72px}
@@ -119,6 +134,8 @@ button.opc{user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;
 .dlg{margin:auto 0 0;width:100vw;max-height:90vh;max-height:90dvh;border-radius:16px 16px 0 0;border-width:1px 0 0}
 .dlg.is-side{width:100vw;border:0;border-radius:0;padding-top:var(--sat)}
 .dlg-foot>*{flex:1 1 auto}
+.review-pair{grid-template-columns:minmax(0,1fr)}.review-bar .account-filter{width:100%}
+.review-card .section-head{flex-wrap:nowrap}
 }
 @media(max-width:1439px){.toast{bottom:calc(var(--tab-item) + 36px + var(--sab))}}
 @media(prefers-color-scheme:dark){:root:not([data-theme=light]) .operations-section{--c1:#257de0;--c2:#f47230;--c3:#00b894;--c4:#f2a600;--c5:#ee7fac}}

@@ -1,5 +1,5 @@
 /**
- * W18: блок «Возможные дубликаты» в разделе «Операции» (QUEUE-9).
+ * W18: блок «Возможные дубликаты» (QUEUE-9) на экране «Требуют проверки» (QUEUE-17).
  *
  * mountDuplicatesReview({ root, documentRef, loadPossibleDuplicates, resolveDuplicate, onResolved })
  *   -> { reload, destroy }
@@ -8,7 +8,7 @@
  * resolveDuplicate({ duplicateCheckId, decision }) записывает решение. Сеть и токен модуль не знает.
  * Пока пар нет, блок скрыт. Весь текст выводится через textContent.
  */
-import { formatAmount, parseDate } from './operations-section.js';
+import { formatAmount, parseDate } from './operations-model.js';
 
 const DASH = '—';
 

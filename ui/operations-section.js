@@ -1,13 +1,13 @@
 /**
  * Раздел «Операции»: список из листа Transactions с поиском, фильтрами, сортировкой и выбором нескольких.
  *
- * mountOperationsSection({ root, documentRef, loadTransactions, editor }) -> { reload, destroy }
+ * mountOperationsSection({ root, documentRef, loadTransactions, editor, onChanged }) -> { reload, destroy }
+ * onChanged(result) — правка записана: «Требуют проверки» обновляет свои карточки без чтения таблицы.
  *
  * loadTransactions() возвращает то же, что readSheet('Transactions'): { rows: [{ rowNumber, values }] }.
  * editor (js/sheets-link.js) — категории, история и запись правок; без него список только для чтения.
  * Модуль ничего не знает о сети и авторизации. Весь текст выводится через textContent.
  */
-import { mountDuplicatesReview } from './duplicates-review.js';
 import { createDialogs } from './dialogs.js';
 import { createIcon } from './icons.js';
 import { createOperationEditor } from './operation-editor.js';
@@ -26,7 +26,7 @@ const TEXT = Object.freeze({
   title: 'Операции',
   caption: 'Найденные операции',
   columns: [['date', 'Дата'], ['description', 'Описание'], ['category', 'Категория'], ['account', 'Счёт'], ['amount', 'Сумма']],
-  footnote: 'Переводы не входят в доходы и расходы. Операций отменённых импортов в списке нет.',
+  footnote: 'Переводы между своими счетами не входят в доходы и расходы. Операций отменённых импортов в списке нет.',
   count: 'Найдено операций',
   loadingTitle: 'Загрузка операций…',
   loadingText: 'Читаем данные из Google Таблицы.',
@@ -44,7 +44,7 @@ const SORTS = [['date:-1', 'Сначала новые'], ['date:1', 'Снача�
 const TYPE_FILTERS = [['Expense', 'Расходы'], ['Income', 'Доходы'], ['Transfer', 'Переводы'], ['Refund', 'Возвраты']];
 const cell = (value) => (value == null ? '' : String(value));
 
-export function mountOperationsSection({ root, documentRef = document, windowRef = documentRef?.defaultView ?? null, loadTransactions, loadPossibleDuplicates, resolveDuplicate, editor = null } = {}) {
+export function mountOperationsSection({ root, documentRef = document, windowRef = documentRef?.defaultView ?? null, loadTransactions, editor = null, onChanged = null } = {}) {
   if (!root || typeof root.replaceChildren !== 'function') throw new TypeError('root обязателен.');
   if (!documentRef || typeof documentRef.createElement !== 'function') throw new TypeError('documentRef обязателен.');
   if (typeof loadTransactions !== 'function') throw new TypeError('loadTransactions должен быть функцией.');
@@ -100,18 +100,12 @@ export function mountOperationsSection({ root, documentRef = document, windowRef
   const actbar = make('div', 'actbar');
   actbar.hidden = true;
   section.append(countEl, toolbar, warning, stats, selbar, body, actbar, make('p', 'muted tiny operations-footnote', TEXT.footnote));
-  // W18: блок возможных дубликатов над списком, если связка умеет их читать и записывать решение.
-  const reviewHost = make('div', 'duplicates-host');
-  root.replaceChildren(reviewHost, section);
-  let review = null;
-  if (typeof loadPossibleDuplicates === 'function' && typeof resolveDuplicate === 'function') {
-    review = mountDuplicatesReview({ root: reviewHost, documentRef, loadPossibleDuplicates, resolveDuplicate, onResolved: () => { reloadList(); }, autoload: false });
-  }
+  root.replaceChildren(section);
 
   const edit = createOperationEditor({
     dialogs, editor, onApplied, focusItem,
     state: () => ({ items, labels, categories: context?.categories ?? [], events: context?.events ?? [], imports: context?.imports ?? [] }),
-    onStale: () => { reloadList(); },
+    onStale: () => { reload(); },
     onCategories(rows) { if (context) { context.categories = rows; refreshFilters(); render(); } },
   });
 
@@ -516,6 +510,7 @@ export function mountOperationsSection({ root, documentRef = document, windowRef
   const actions = [
     action('ban', 'Исключить', 'is-danger', (list) => edit.exclude(list)),
     action('note', 'Комментарий', null, (list) => edit.bulkComment(list)),
+    action('swap', 'Тип', null, (list) => edit.bulkType(list)),
     action('tag', 'Категория', null, (list) => edit.bulkCategory(list)),
   ];
   actbar.setAttribute('role', 'group');
@@ -557,6 +552,7 @@ export function mountOperationsSection({ root, documentRef = document, windowRef
   // ---- данные ----
   /** Правка записана: строки и история меняются на месте, без повторного чтения таблицы. */
   function onApplied(result) {
+    onChanged?.(result);
     if (destroyed || !context) return;
     const fresh = new Map(result.transactions.map((values) => [cell(values.TransactionID), values]));
     const known = new Set(context.events.map((event) => event.ChangeID));
@@ -564,7 +560,7 @@ export function mountOperationsSection({ root, documentRef = document, windowRef
     items = items.map((item) => (fresh.has(item.id) ? toItem({ rowNumber: item.rowNumber, values: fresh.get(item.id) }) : item));
     clearSelection();
     render();
-    if (loading) reloadList(); // список перечитывался во время записи и мог получить прежние строки
+    if (loading) reload(); // список перечитывался во время записи и мог получить прежние строки
   }
 
   function showResult(result, loaded) {
@@ -610,12 +606,6 @@ export function mountOperationsSection({ root, documentRef = document, windowRef
 
   /** Всегда выполняется; промис не отклоняется и завершается после этой попытки (даже устаревшей). */
   function reload() {
-    const listDone = reloadList();
-    review?.reload();
-    return listDone;
-  }
-
-  function reloadList() {
     if (destroyed) return Promise.resolve();
     generation += 1;
     const id = generation;
@@ -633,12 +623,9 @@ export function mountOperationsSection({ root, documentRef = document, windowRef
     stopPress();
     phone?.removeEventListener?.('change', onLayout);
     dialogs.destroy();
-    review?.destroy();
-    reviewHost.remove();
     section.remove();
   }
 
-  // Список читается первым, затем блок дубликатов.
   reload();
   return Object.freeze({ reload, destroy });
 }

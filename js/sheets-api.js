@@ -695,16 +695,18 @@ export function createSheetsApi({
   // and UpdatedAt. Versions are checked on a read right before the write and the cells are verified after it.
   // A row that already carries this changedAt and these values is a finished part of a retry and is skipped.
   // Known window (as W16, W28): rows inserted or deleted by hand between the check and the write.
-  async function updateTransactionsBatch(items, { changedAt } = {}) {
+  // QUEUE-17: transfers — строки Transfers, чей статус меняется тем же запросом, что и обе операции:
+  // связь либо записана целиком, либо не записана совсем.
+  async function updateTransactionsBatch(items, { changedAt, transfers = [] } = {}) {
     if (!Array.isArray(items) || !items.length) throw new SheetsApiError('EMPTY_BATCH', 'Пакет изменений пуст.');
     if (typeof changedAt !== 'string' || !changedAt) throw new SheetsApiError('INVALID_CHANGES', 'Требуется время изменения.');
     const headers = SHEET_SCHEMAS.Transactions;
-    const allowed = new Set(['CategoryID', 'Comment', 'Status']);
+    const allowed = new Set(['CategoryID', 'Comment', 'Status', 'Type', 'TransferID', 'RelatedTransactionID', 'RelationshipStatus']);
     for (const { transactionId, expectedUpdatedAt, changes } of items) {
       if (typeof transactionId !== 'string' || !transactionId) throw new SheetsApiError('INVALID_KEY', 'Требуется TransactionID.');
       if (typeof expectedUpdatedAt !== 'string' || !expectedUpdatedAt) throw new SheetsApiError('EXPECTED_VERSION_REQUIRED', 'Требуется expectedUpdatedAt из открытой записи.');
       const fields = Object.entries(changes ?? {});
-      if (!fields.length || fields.some(([field, value]) => !allowed.has(field) || typeof value !== 'string')) throw new SheetsApiError('INVALID_CHANGES', 'Менять можно только CategoryID, Comment и Status.');
+      if (!fields.length || fields.some(([field, value]) => !allowed.has(field) || typeof value !== 'string')) throw new SheetsApiError('INVALID_CHANGES', 'Это поле операции менять нельзя.');
     }
     if (new Set(items.map((item) => item.transactionId)).size !== items.length) throw new SheetsApiError('DUPLICATE_KEY', 'Операция указана в пакете дважды.');
     const isDone = (values, changes) => values.UpdatedAt === changedAt && Object.entries(changes).every(([field, value]) => String(values[field] ?? '') === value);
@@ -716,6 +718,23 @@ export function createSheetsApi({
     const execute = async () => {
       const before = await readSheet('Transactions');
       const data = [];
+      const transferFields = ({ status }) => ({ Status: status, ...(status === 'Confirmed' ? { ConfirmedAt: changedAt, ConfirmedBy: 'User' } : {}), UpdatedAt: changedAt });
+      const transferDone = (values, entry) => Object.entries(transferFields(entry)).every(([field, value]) => String(values[field] ?? '') === value);
+      const locateTransfer = (sheet, id) => {
+        const found = sheet.rows.filter(({ values }) => String(values.TransferID ?? '') === id);
+        if (found.length !== 1) throw new SheetsApiError(found.length ? 'DUPLICATE_KEY' : 'ROW_NOT_FOUND', 'TransferID должен встречаться в Transfers ровно один раз.');
+        return found[0];
+      };
+      if (transfers.length) {
+        const sheet = await readSheet('Transfers');
+        for (const entry of transfers) {
+          const row = locateTransfer(sheet, entry.transferId);
+          if (transferDone(row.values, entry)) continue;
+          for (const [field, value] of Object.entries(transferFields(entry))) {
+            data.push({ range: `'Transfers'!${columnName(SHEET_SCHEMAS.Transfers.indexOf(field))}${row.rowNumber}`, majorDimension: 'ROWS', values: [[value]] });
+          }
+        }
+      }
       for (const { transactionId, expectedUpdatedAt, changes } of items) {
         const row = locate(before, transactionId);
         if (isDone(row.values, changes)) continue;
@@ -733,12 +752,15 @@ export function createSheetsApi({
         unknownWriteResult = true;
       }
       let after;
+      let transfersAfter = null;
       try {
         after = await readSheet('Transactions');
+        if (transfers.length) transfersAfter = await readSheet('Transfers');
       } catch {
         throw new SheetsApiError('UPDATE_VERIFICATION_UNKNOWN', 'Изменения отправлены, но проверить их не удалось. Повторите действие.', { details: { writeOutcome: 'UNKNOWN' } });
       }
-      if (!items.every(({ transactionId, changes }) => isDone(locate(after, transactionId).values, changes))) {
+      if (!items.every(({ transactionId, changes }) => isDone(locate(after, transactionId).values, changes))
+        || !transfers.every((entry) => transferDone(locateTransfer(transfersAfter, entry.transferId).values, entry))) {
         throw new SheetsApiError('POST_WRITE_CONFLICT', 'Контрольное чтение после записи выявило расхождение. Проверьте лист Transactions.');
       }
       return { ok: true, rows: after.rows, recoveredAfterUnknownResult: unknownWriteResult };

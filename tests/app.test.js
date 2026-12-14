@@ -29,6 +29,7 @@ const start = () => {
   return { auth, root, app };
 };
 const byClass = (root, name) => root.find((n) => hasClass(n, name));
+const gearOf = (root) => root.find((n) => hasClass(n, 'round') && !hasClass(n, 'review-link'));
 const byTag = (root, tag) => root.find((n) => n.tagName === tag);
 const buttonNamed = (root, label) => root.find((n) => n.tagName === 'button' && n.textContent === label);
 
@@ -61,7 +62,7 @@ test('после входа — каркас: боковая навигация,
   assert.deepEqual(items.map((li) => byClass(li, 'nav-lbl').textContent), ['Главная', 'Операции', 'Счета', 'Бюджеты']);
   const header = byTag(root, 'header');
   assert.equal(byClass(header, 'hdr-import').attrs['aria-label'], 'Загрузить выписку');
-  assert.equal(byClass(header, 'round').attrs['aria-current'], 'page', 'открыты «Настройки»');
+  assert.equal(gearOf(header).attrs['aria-current'], 'page', 'открыты «Настройки»');
   assert.equal(byClass(header, 'status-ok'), null, 'зелёной галочки нет: состояние — в «Настройках» и полосой');
   assert.match(textOf(root), /Вход действует/);
   assert.ok(byClass(root, 'btn-exit'));

@@ -5,12 +5,23 @@
 // пакетом. Ключи событий зависят от operationId, поэтому повтор после сбоя находит уже сделанное и продолжает.
 // Событие могло записаться, а операция — нет (обрыв, конфликт). Такое событие в истории не показывается:
 // js/change-history.js идёт от текущего значения назад по цепочке «стало -> было».
-// Дата, сумма, счёт и описание не меняются: они взяты из выписки. Сеть и вход модуль не знает.
+// Дата, сумма, счёт, направление и описание не меняются: они взяты из выписки. Сеть и вход модуль не знает.
+//
+// QUEUE-17 (W48–W52): тип операции, связь двух сторон перевода, покупка для возврата, отметка «проверено».
+// Связь — одинаковый TransferID у обеих операций и строка Transfers. Порядок: ChangeLog -> строка Transfers
+// со статусом NeedsReview -> одним запросом обе операции и Confirmed. Обрыв до последнего шага связи не создаёт,
+// повтор её достраивает; снятие связи — тоже один запрос. Строка Transfers не удаляется, она получает Cancelled.
 import { stableUuid, IMPORT_LOCK_NAME } from './import-commit.js';
 import { cancelReason } from './import-cancel.js';
-import { EDIT_REASON, EDITABLE_FIELDS, isUserExcluded } from './change-history.js';
+import { EDIT_REASON, EDITABLE_FIELDS, REVIEWED, isUserExcluded } from './change-history.js';
 
 export const COMMENT_LIMIT = 500;
+export const TRANSFER_WINDOW_DAYS = 3;
+
+/** Какие типы возможны при каждом направлении. Остальные (Investment и другие) приложение не меняет. */
+export const TYPES_BY_DIRECTION = Object.freeze({ Debit: Object.freeze(['Expense', 'Transfer']), Credit: Object.freeze(['Income', 'Transfer', 'Refund']) });
+/** Ключ связи зависит только от пары операций: повтор и возврат связи находят ту же строку Transfers. */
+export const pairTransferId = (debitId, creditId) => `pair-${debitId}-${creditId}`;
 
 const FINISHED = new Set(['Completed', 'CompletedWithWarnings']);
 const REASONS = new Set(Object.values(EDIT_REASON));
@@ -51,7 +62,64 @@ function checkItem(item) {
   const fields = Object.keys(item.changes ?? {});
   if (!fields.length || fields.some((field) => !EDITABLE_FIELDS.includes(field) || typeof item.changes[field] !== 'string')) fail('Это поле менять нельзя.');
   if (Object.hasOwn(item.changes, 'Status') && !['Confirmed', 'Archived'].includes(item.changes.Status)) fail('Неизвестный статус операции.');
+  if (Object.hasOwn(item.changes, 'RelationshipStatus') && !/^[A-Za-z]{0,20}$/.test(item.changes.RelationshipStatus)) fail('Неизвестная отметка проверки.');
   if (Object.hasOwn(item.changes, 'Comment') && item.changes.Comment.length > COMMENT_LIMIT) fail(`Комментарий длиннее ${COMMENT_LIMIT} знаков.`);
+}
+
+const day = (value) => Date.parse(`${text(value)}T00:00:00.000Z`) / 86_400_000;
+const linkOf = (values) => text(values.TransferID).trim();
+
+/** Могут ли две операции быть сторонами одного перевода. Тип здесь не проверяется. */
+export function canPair(debit, credit) {
+  return debit.Direction === 'Debit' && credit.Direction === 'Credit'
+    && `${text(debit.Bank)}|${text(debit.AccountID)}` !== `${text(credit.Bank)}|${text(credit.AccountID)}`
+    && Number.isSafeInteger(debit.Amount) && debit.Amount > 0 && debit.Amount === credit.Amount && debit.Currency === credit.Currency
+    && Math.abs(day(debit.Date) - day(credit.Date)) <= TRANSFER_WINDOW_DAYS;
+}
+/** Может ли операция быть покупкой, за которую пришёл возврат. */
+export const canRefund = (purchase, refund) => purchase.Type === 'Expense' && purchase.Status === 'Confirmed' && purchase.Currency === refund.Currency
+  && text(purchase.Bank) === text(refund.Bank) && text(purchase.AccountID) === text(refund.AccountID) && day(purchase.Date) <= day(refund.Date);
+
+/**
+ * Проверить, что после правки таблица останется согласованной. plan — [{ values, next }], all — все строки Transactions.
+ * Возвращает связи, которые нужно записать: [{ transferId, status, debit, credit }].
+ */
+function checkPlan(plan, all) {
+  const fail = (code, message) => { throw new TransactionEditError(code, message); };
+  const linked = new Map();
+  const unlinked = new Set();
+  for (const { values, next, changes } of plan) {
+    const before = linkOf(values);
+    const after = linkOf(next);
+    if (before && before === after && (next.Status === 'Archived' || next.Type !== values.Type)) fail('TRANSFER_LINKED', 'Операция связана с переводом. Сначала снимите связь.');
+    if (before !== after) {
+      if (before) unlinked.add(before);
+      if (after) linked.set(after, [...(linked.get(after) ?? []), { before, next }]);
+    }
+    if (next.Type !== values.Type && ![values.Type, next.Type].every((type) => TYPES_BY_DIRECTION[values.Direction]?.includes(type))) fail('INVALID_INPUT', 'Такой тип не подходит к этой операции.');
+    const typed = Object.hasOwn(changes, 'Type');
+    if ((typed || changes.CategoryID) && text(next.CategoryID) && !['Expense', 'Income'].includes(next.Type)) fail('INVALID_INPUT', 'Категория есть только у расходов и доходов.');
+    if ((typed || changes.RelatedTransactionID) && text(next.RelatedTransactionID)) {
+      if (next.Type !== 'Refund') fail('INVALID_INPUT', 'Покупку можно указать только у возврата.');
+      const purchase = all.find((row) => text(row.TransactionID) === text(next.RelatedTransactionID));
+      const changed = plan.find((entry) => text(entry.values.TransactionID) === text(next.RelatedTransactionID))?.next;
+      if (text(next.RelatedTransactionID) !== text(values.RelatedTransactionID) && (!purchase || !canRefund(changed ?? purchase, next))) fail('PURCHASE_CONFLICT', 'Эту покупку нельзя выбрать для возврата. Обновите список.');
+    }
+  }
+  for (const id of unlinked) {
+    const rest = all.filter((row) => linkOf(row) === id && !plan.some((entry) => entry.values === row && linkOf(entry.next) !== id));
+    if (rest.length) fail('TRANSFER_LINKED', 'Связь снимается сразу у обеих операций. Обновите список и повторите.');
+  }
+  const result = [...unlinked].map((transferId) => ({ transferId, status: 'Cancelled' }));
+  for (const [transferId, sides] of linked) {
+    const debit = sides.find(({ next }) => next.Direction === 'Debit')?.next;
+    const credit = sides.find(({ next }) => next.Direction === 'Credit')?.next;
+    const ok = sides.length === 2 && debit && credit && sides.every(({ before, next }) => !before && next.Type === 'Transfer' && next.Status === 'Confirmed')
+      && canPair(debit, credit) && transferId === pairTransferId(text(debit.TransactionID), text(credit.TransactionID));
+    if (!ok) fail('PAIR_CONFLICT', 'Эти операции нельзя связать как перевод. Обновите список.');
+    result.push({ transferId, status: 'Confirmed', debit, credit });
+  }
+  return result;
 }
 
 /**
@@ -96,6 +164,7 @@ async function editUnlocked({ sheetsApi, items, reason = EDIT_REASON.MANUAL, ope
     const events = [];
     const groupId = await stableUuid(`pfa-edit-group|${operationId}`);
 
+    const plan = [];
     for (const item of items) {
       const found = transactions.rows.filter(({ values }) => text(values.TransactionID) === item.transactionId);
       if (found.length !== 1) throw new TransactionEditError('CONFLICT', found.length ? 'Операция встречается в таблице несколько раз. Проверьте лист Transactions.' : 'Операции больше нет в таблице. Обновите список.');
@@ -105,8 +174,7 @@ async function editUnlocked({ sheetsApi, items, reason = EDIT_REASON.MANUAL, ope
         if (values.UpdatedAt !== item.expectedUpdatedAt) throw new TransactionEditError('CONFLICT', 'Операцию успели изменить в другом месте. Ничего не записано. Обновите список и повторите.');
         const block = editBlock(values, { imports, events: log });
         if (block) throw new TransactionEditError(block.code, block.message);
-        if (item.changes.Status === 'Archived' && text(values.TransferID).trim()) throw new TransactionEditError('TRANSFER_LINKED', 'Операция связана с переводом. Сначала снимите связь.');
-        if (item.changes.CategoryID && !['Expense', 'Income'].includes(values.Type)) throw new TransactionEditError('INVALID_INPUT', 'Категория есть только у расходов и доходов.');
+        plan.push({ values, changes: item.changes, next: { ...values, ...item.changes } });
       }
       for (const [field, value] of Object.entries(item.changes)) {
         const changeId = await stableUuid(`pfa-edit|${operationId}|${item.transactionId}|${field}`);
@@ -119,8 +187,29 @@ async function editUnlocked({ sheetsApi, items, reason = EDIT_REASON.MANUAL, ope
       }
     }
 
+    const links = checkPlan(plan, transactions.rows.map((row) => row.values));
+    const known = links.length ? (await sheetsApi.readSheet('Transfers')).rows.map((row) => row.values) : [];
+    // Событие о самой связи: без TransactionID, чтобы не смешивать его с историей операции.
+    for (const { transferId, status } of links) {
+      const changeId = await stableUuid(`pfa-edit|${operationId}|${transferId}|Transfer`);
+      if (knownIds.has(changeId)) continue;
+      events.push({
+        ChangeID: changeId, ChangeGroupID: groupId, EntityType: 'Transfer', EntityID: transferId, TransactionID: '',
+        Field: 'Status', OldValue: status === 'Cancelled' ? 'Confirmed' : '', NewValue: status, ChangeType: status === 'Cancelled' ? 'Unlink' : 'Link', ChangedAt: changedAt,
+        ChangedBy: 'User', Source: 'UI / UserAction', RelatedEntityType: '', RelatedEntityID: '', Reason: reason,
+      });
+    }
+
     if (events.length) await sheetsApi.appendRowsBatch('ChangeLog', events);
-    const result = await sheetsApi.updateTransactionsBatch(items, { changedAt });
+    const missing = links.filter((link) => link.status === 'Confirmed' && !known.some((row) => text(row.TransferID) === link.transferId));
+    if (missing.length) {
+      await sheetsApi.appendRowsBatch('Transfers', missing.map(({ transferId, debit, credit }) => ({
+        TransferID: transferId, FromTransactionID: text(debit.TransactionID), ToTransactionID: text(credit.TransactionID), Amount: debit.Amount, Currency: debit.Currency,
+        Status: 'NeedsReview', ConfirmedAt: '', ConfirmedBy: '', CreatedAt: changedAt, UpdatedAt: changedAt,
+      })));
+    }
+    const transfers = links.filter((link) => link.status === 'Confirmed' || known.some((row) => text(row.TransferID) === link.transferId)).map(({ transferId, status }) => ({ transferId, status }));
+    const result = await sheetsApi.updateTransactionsBatch(items, { changedAt, transfers });
     const ids = new Set(items.map((item) => item.transactionId));
     return {
       changedAt,

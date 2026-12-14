@@ -11,6 +11,7 @@ import { createSessionWatch } from './session-watch.js';
 import { mountSheetCheck } from './sheet-check.js';
 import { mountImportSection } from './import-section.js';
 import { mountOperationsSection } from './operations-section.js';
+import { mountReviewSection } from './review-section.js';
 
 /** login — ещё не входили; shell — вход действует; shell-relogin — сессия истекла, экран остаётся на месте. */
 export function pickScreen(status, everSignedIn) {
@@ -18,12 +19,13 @@ export function pickScreen(status, everSignedIn) {
   return everSignedIn ? 'shell-relogin' : 'login';
 }
 
-/** Экраны, которые уже работают. «Импорт» и «Настройки» открываются из шапки, «Операции» — из меню.
+/** Экраны, которые уже работают. «Импорт», «Требуют проверки» и «Настройки» открываются из шапки, «Операции» — из меню.
  * Адрес #connection сохранён ради старых ссылок, #settings ведёт туда же (W35). */
 const SECTIONS = [
   { id: 'connection', label: 'Настройки' },
   { id: 'import', label: 'Импорт выписки', note: 'PDF читается в браузере. Пока вы не подтвердите запись, таблица не меняется.' },
   { id: 'operations', label: 'Операции' },
+  { id: 'review', label: 'Требуют проверки', note: 'Ответьте на вопросы, и доходы с расходами станут точнее.' },
 ];
 /** Меню (боковое и нижняя панель) по макету v3. soon — экран появится в следующих очередях, это не ссылка. */
 const NAV = [
@@ -77,6 +79,7 @@ export function startApp({
 } = {}) {
   const mountImport = sections.mountImport ?? mountImportSection;
   const mountOperations = sections.mountOperations ?? mountOperationsSection;
+  const mountReview = sections.mountReview ?? mountReviewSection;
   const make = (tag, className, text) => {
     const node = documentRef.createElement(tag);
     if (className) node.className = className;
@@ -93,6 +96,8 @@ export function startApp({
   let sheetCheck = null;   // проверка таблицы после входа (ui/sheet-check.js)
   let importSection = null;      // создаются при первом открытии и живут, пока таблица готова
   let operationsSection = null;
+  let reviewSection = null;      // создаётся сразу, как таблица готова: он считает карточки для значка в шапке
+  let reviewCount = null;
   let tableReady = false;        // разделы «Импорт» и «Операции» доступны только при готовой таблице
   let requested = sectionFromHash(windowRef?.location?.hash);
   let autoImport = openImportWhenReady(windowRef?.location?.hash);
@@ -138,8 +143,11 @@ export function startApp({
   function destroySections() {
     importSection?.destroy();
     operationsSection?.destroy();
+    reviewSection?.destroy();
     importSection = null;
     operationsSection = null;
+    reviewSection = null;
+    reviewCount = null;
   }
 
   /** Раздел не должен ронять каркас: при сбое показываем короткое сообщение на его месте. */
@@ -207,6 +215,7 @@ export function startApp({
 
   function renderNav(current) {
     for (const [id, node] of Object.entries(shell.navLinks)) setLink(node, { href: `#${id}`, current: id === current, enabled: tableReady });
+    renderReviewLink(current);
     setLink(shell.importLink, { href: '#import', current: current === 'import', enabled: tableReady });
     // Открытые «Настройки» тем же значком закрываются; пока таблица не готова, возвращаться некуда.
     const open = current === 'connection';
@@ -214,6 +223,16 @@ export function startApp({
     setLink(shell.settingsLink, { href: closes ? `#${lastSection}` : '#settings', current: open && !closes, enabled: true });
     shell.settingsLink.className = `btn round${open ? ' is-open' : ''}`;
     shell.settingsLink.setAttribute('aria-label', closes ? 'Закрыть настройки' : 'Настройки');
+  }
+
+  /** Значок с числом карточек. Если проверять нечего, его нет. */
+  function renderReviewLink(current) {
+    const total = tableReady ? reviewCount ?? 0 : 0;
+    shell.reviewLink.hidden = total === 0;
+    setLink(shell.reviewLink, { href: '#review', current: current === 'review', enabled: tableReady });
+    shell.reviewLink.className = `btn round review-link${current === 'review' ? ' is-open' : ''}`;
+    shell.reviewLink.setAttribute('aria-label', `Требуют проверки: ${total}`);
+    shell.reviewBadge.textContent = total > 99 ? '99+' : String(total);
   }
 
   function renderTableBanner(current) {
@@ -256,17 +275,31 @@ export function startApp({
     shell.settings.hidden = current !== 'connection';
     shell.importSlot.hidden = current !== 'import';
     shell.operationsSlot.hidden = current !== 'operations';
+    shell.reviewSlot.hidden = current !== 'review';
+    if (!tableReady) destroySections();
     renderNav(current);
     renderTableBanner(current);
+    if (tableReady && link.loadReview) {
+      if (!reviewSection) {
+        reviewSection = safeMount(shell.reviewSlot, () => mountReview({
+          root: shell.reviewSlot, documentRef, loadReview: link.loadReview, resolveDuplicate: link.resolveDuplicate, editor: link.editor,
+          onCount: (total) => { reviewCount = total; if (shell) renderReviewLink(currentSection()); },
+        }));
+      } else if (changed && current === 'review') {
+        reviewSection.reload();
+      }
+    }
+    // После записи или отмены импорта вопросы другие: число в шапке обновляется сразу.
+    const thenReview = (run) => async (...args) => { const result = await run(...args); reviewSection?.reload(); return result; };
     if (!tableReady) {
-      destroySections();
+      // разделы закрыты
     } else if (current === 'import' && !importSection) {
-      const options = link.onConfirm ? { onConfirm: link.onConfirm } : {}; // пока записи нет, onConfirm не передаётся
-      if (link.loadRecentImports && link.cancelImport) options.recentImports = { load: link.loadRecentImports, cancel: link.cancelImport };
+      const options = link.onConfirm ? { onConfirm: thenReview(link.onConfirm) } : {}; // пока записи нет, onConfirm не передаётся
+      if (link.loadRecentImports && link.cancelImport) options.recentImports = { load: link.loadRecentImports, cancel: thenReview(link.cancelImport) };
       importSection = safeMount(shell.importSlot, () => mountImport({ root: shell.importSlot, documentRef, ...options }));
     } else if (current === 'operations') {
       if (!operationsSection) {
-        operationsSection = safeMount(shell.operationsSlot, () => mountOperations({ root: shell.operationsSlot, documentRef, loadTransactions: link.loadTransactions, loadPossibleDuplicates: link.loadPossibleDuplicates, resolveDuplicate: link.resolveDuplicate, editor: link.editor }));
+        operationsSection = safeMount(shell.operationsSlot, () => mountOperations({ root: shell.operationsSlot, documentRef, loadTransactions: link.loadTransactions, editor: link.editor, onChanged: (result) => { reviewSection?.apply(result); } }));
       } else if (changed) {
         operationsSection.reload(); // после импорта список обновляется при каждом открытии
       }
@@ -358,7 +391,13 @@ export function startApp({
     const settingsLink = make('a', 'btn round');
     settingsLink.setAttribute('aria-label', 'Настройки');
     settingsLink.append(icon('settings'));
-    actions.append(settingsLink);
+    const reviewLink = make('a', 'btn round review-link');
+    const reviewBadge = make('span', 'review-badge');
+    reviewBadge.setAttribute('aria-hidden', 'true');
+    reviewLink.append(icon('review'), reviewBadge);
+    reviewLink.hidden = true;
+    scrollTopWhenCurrent(reviewLink, 'review');
+    actions.append(reviewLink, settingsLink);
     inner.append(importLink, actions);
     header.append(inner);
 
@@ -408,12 +447,14 @@ export function startApp({
     const operationsSlot = make('div');
     importSlot.hidden = true;
     operationsSlot.hidden = true;
-    main.append(bannerSlot, tableBannerSlot, head, settings, importSlot, operationsSlot);
+    const reviewSlot = make('div');
+    reviewSlot.hidden = true;
+    main.append(bannerSlot, tableBannerSlot, head, settings, importSlot, operationsSlot, reviewSlot);
 
     workspace.append(header, main);
     wrap.append(aside, workspace);
     root.append(wrap);
-    shell = { statePill, loginValue, confirmSlot, bannerSlot, tableBanner: tableBannerSlot, tableBannerKey: '', exit, exitRow, navLinks, importLink, settingsLink, title, note, settings, tablePill, importSlot, operationsSlot, sheetLinkRow, sheetLink };
+    shell = { statePill, loginValue, confirmSlot, bannerSlot, tableBanner: tableBannerSlot, tableBannerKey: '', exit, exitRow, navLinks, importLink, settingsLink, reviewLink, reviewBadge, reviewSlot, title, note, settings, tablePill, importSlot, operationsSlot, sheetLinkRow, sheetLink };
     // Клиент Sheets общий с разделами; тесты могут подменить createApi через sheetOptions.
     sheetCheck = mountSheetCheck({ root: sheetSlot, auth, documentRef, onState: onSheetState, createApi: () => link.getApi(), config: link.config ?? undefined, tableSync: link.tableSync ?? null, isBusy: () => Boolean(importSection?.isBusy?.()), ...sheetOptions });
     applySection();
