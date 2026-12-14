@@ -233,7 +233,7 @@ test('«Главная»: открыт последний месяц; плитк
   assert.match(ctx.text(), /Отдельно в USD: доходы 0 USD, расходы 45,99 USD\. Валюты не складываются\./);
   assert.match(ctx.text(), /Доходы Осталось 800 ₸ 80%/, 'те же числа, что на схеме, — таблицей');
   assert.match(ctx.text(), /Декабрь 2026 неполный: данные до 10\.12\.2026/);
-  assert.doesNotMatch(ctx.text(), /Требуют проверки|Бюджет/);
+  assert.doesNotMatch(ctx.text(), /Требуют проверки/);
   ctx.section.setReview(3);
   assert.match(ctx.text(), /Требуют проверки: 3/);
   ctx.section.setReview(0);

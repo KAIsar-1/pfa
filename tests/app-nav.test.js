@@ -49,15 +49,13 @@ test('меню: один список с подписью «Разделы PFA»
   app.stop();
 });
 
-test('текущий раздел отмечен aria-current один раз; неготовый экран — не ссылка, с подсказкой', async () => {
+test('текущий раздел отмечен aria-current один раз; «Бюджеты» — тоже ссылка', async () => {
   const { app, root, items } = await start({ ready: true });
   const current = items[1].find((n) => n.tagName === 'a');
   assert.deepEqual([current.attrs.href, current.attrs['aria-current'], current.attrs['aria-disabled']], ['#operations', 'page', undefined]);
   assert.equal(byClass(root, 'hdr-import').attrs['aria-current'], undefined);
   assert.equal(gearOf(root).attrs['aria-current'], undefined);
-  const soon = byClass(items[3], 'nav-soon');
-  assert.equal(soon.tagName, 'span');
-  assert.equal(soon.attrs.title, 'Раздел появится в следующих обновлениях');
+  assert.equal(items[3].find((n) => n.tagName === 'a').attrs.href, '#budgets');
   app.stop();
 });
 

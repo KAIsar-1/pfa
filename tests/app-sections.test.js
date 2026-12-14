@@ -153,11 +153,11 @@ test('nextTableReady: «готово» запоминается; сбой пов
 
 // ---------- навигация ----------
 
-test('меню: Главная, Операции, Счета, Бюджеты; неготовые экраны — не ссылки и помечены «скоро»', async () => {
+test('меню: Главная, Операции, Счета, Бюджеты — все ссылки', async () => {
   const ctx = start();
   await settle();
-  assert.deepEqual(ctx.items().map((li) => textOf(li)), ['Главная', 'Операции', 'Счета', 'Бюджеты скоро']);
-  assert.deepEqual(ctx.items().map((li) => Boolean(li.find((n) => n.tagName === 'a'))), [true, true, true, false]);
+  assert.deepEqual(ctx.items().map((li) => textOf(li)), ['Главная', 'Операции', 'Счета', 'Бюджеты']);
+  assert.deepEqual(ctx.items().map((li) => Boolean(li.find((n) => n.tagName === 'a'))), [true, true, true, true]);
   ctx.app.stop();
 });
 
@@ -610,6 +610,8 @@ test('index.html подключает css/operations.css после css/app.css;
   assert.ok(app > 0 && operations > app);
   assert.ok(html.indexOf('href="./css/home.css"') > operations, 'цвета категорий для графиков — в operations.css');
   assert.ok(fs.existsSync(fileURLToPath(new URL('../css/home.css', import.meta.url))));
+  assert.ok(html.indexOf('href="./css/budgets.css"') > html.indexOf('href="./css/home.css"'), 'полосы и строки месяцев — в home.css');
+  assert.ok(fs.existsSync(fileURLToPath(new URL('../css/budgets.css', import.meta.url))));
   assert.ok(fs.existsSync(fileURLToPath(new URL('../css/operations.css', import.meta.url))));
 });
 

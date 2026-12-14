@@ -3,13 +3,16 @@
  *
  * mountAccountsSection({ root, documentRef, loadTransactions, editor, onChanged, actionsRoot, openOperations }) -> { reload, destroy }
  *   editor — js/sheets-link.js; onChanged(result) — правка записана; actionsRoot — место для кнопки в заголовке страницы;
- *   openOperations(ключ счёта) — вызывается перед переходом по ссылке «Операции».
+ *   openOperations({ accounts, … }) — вызывается перед переходом по ссылке «Операции».
  * Единственный экран, где видны скрытые счета. Сети и входа модуль не знает. Весь текст выводится через textContent.
  */
 import { ACCOUNT_NAME_LIMIT } from '../js/accounts.js';
 import { createDialogs } from './dialogs.js';
 import { accountViews, balanceTotals, isNameTaken } from './accounts-model.js';
 import { openBalanceDays } from './balance-dialog.js';
+import { createBudgetForm } from './budget-form.js';
+import { budgetBook } from './budgets-model.js';
+import { todayOf } from './cash-form.js';
 import { createOperationEditor } from './operation-editor.js';
 import { DASH, accountLabels, formatPlain, formatSigned, mergeRows, monthTitle, monthsOf, parseDate, toItem } from './operations-model.js';
 
@@ -186,8 +189,10 @@ export function mountAccountsSection({ root, documentRef = document, windowRef =
       const link = make('a', 'btn secondary', 'Операции');
       link.setAttribute('href', '#operations');
       link.setAttribute('aria-label', `Операции счёта «${view.label}»`);
-      link.addEventListener('click', () => openOperations(view.key));
-      actions.append(link);
+      link.addEventListener('click', () => openOperations({ accounts: [view.key] }));
+      const limit = button('secondary', '+ Бюджет', () => openLimit(view));
+      limit.setAttribute('aria-label', `Добавить лимит для счёта «${view.label}»`);
+      actions.append(link, limit);
       if (view.isCash) {
         const spend = button('primary', '+ Трата', () => edit.cash.spend({ returnFocus: () => openers.get(view.key) }));
         spend.setAttribute('aria-label', 'Записать трату наличными');
@@ -196,6 +201,17 @@ export function mountAccountsSection({ root, documentRef = document, windowRef =
       card.append(actions);
     }
     return card;
+  }
+
+  /** Новый лимит для этого счёта. Прежние лимиты дочитываются, пока форма открыта: без них одинаковый отклонит запись. */
+  let budgets = [];
+  const limitForm = createBudgetForm({
+    dialogs, documentRef, edit, editor, openOperations,
+    book: () => budgetBook(items, context, budgets, { today: todayOf() }),
+  });
+  function openLimit(view) {
+    limitForm.open({ accountId: view.accountId, month: month || null, returnFocus: () => openers.get(view.key) });
+    editor.loadBudgets().then((rows) => { budgets = rows; }, () => {});
   }
 
   // ---- карточка счёта ----

@@ -656,5 +656,5 @@ export function createOperationEditor({ dialogs, editor, state, onApplied, onCat
 
   const cash = createCashForms({ dialogs, editor, state, save, pickCategory, categoryTag, newId, unlinkChanges });
 
-  return Object.freeze({ cash, openCard, bulkCategory, bulkComment, bulkType, exclude, tag, save, change, linkPair, pickCategory, pickPurchase });
+  return Object.freeze({ cash, openCard, bulkCategory, bulkComment, bulkType, exclude, tag, categoryTag, save, change, linkPair, pickCategory, pickPurchase });
 }

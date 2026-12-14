@@ -13,6 +13,7 @@ import { mountImportSection } from './import-section.js';
 import { mountOperationsSection } from './operations-section.js';
 import { mountReviewSection } from './review-section.js';
 import { mountAccountsSection } from './accounts-section.js';
+import { mountBudgetsSection } from './budgets-section.js';
 import { mountHomeSection } from './home-section.js';
 
 /** login — ещё не входили; shell — вход действует; shell-relogin — сессия истекла, экран остаётся на месте. */
@@ -29,16 +30,16 @@ const SECTIONS = [
   { id: 'import', label: 'Импорт выписки', note: 'PDF читается в браузере. Пока вы не подтвердите запись, таблица не меняется.' },
   { id: 'operations', label: 'Операции' },
   { id: 'accounts', label: 'Счета' },
+  { id: 'budgets', label: 'Бюджеты' },
   { id: 'review', label: 'Требуют проверки', note: 'Ответьте на вопросы, и доходы с расходами станут точнее.' },
 ];
-/** Меню (боковое и нижняя панель) по макету v3. soon — экран появится в следующих очередях, это не ссылка. */
+/** Меню (боковое и нижняя панель) по макету v3. */
 const NAV = [
   { id: 'home', label: 'Главная', icon: 'home' },
   { id: 'operations', label: 'Операции', icon: 'operations' },
   { id: 'accounts', label: 'Счета', icon: 'banks' },
-  { id: 'budgets', label: 'Бюджеты', icon: 'budget', soon: true },
+  { id: 'budgets', label: 'Бюджеты', icon: 'budget' },
 ];
-const SOON_HINT = 'Раздел появится в следующих обновлениях';
 const SECTION_IDS = SECTIONS.map((section) => section.id);
 const LOCKED_HINT = 'Станет доступно, когда таблица подготовлена';
 // Неудачная повторная проверка не доказывает, что таблица пропала: разделы остаются на месте.
@@ -86,6 +87,7 @@ export function startApp({
   const mountReview = sections.mountReview ?? mountReviewSection;
   const mountAccounts = sections.mountAccounts ?? mountAccountsSection;
   const mountHome = sections.mountHome ?? mountHomeSection;
+  const mountBudgets = sections.mountBudgets ?? mountBudgetsSection;
   const make = (tag, className, text) => {
     const node = documentRef.createElement(tag);
     if (className) node.className = className;
@@ -104,7 +106,9 @@ export function startApp({
   let operationsSection = null;
   let accountsSection = null;
   let homeSection = null;
-  let wantedFilters = null;      // переход со «Счетов» или «Главной»: открыть «Операции» с этими фильтрами
+  let budgetsSection = null;
+  let wantedBudgets = null;      // переход с «Главной»: месяц и счета для «Бюджетов»
+  let wantedFilters = null;      // переход из другого раздела: открыть «Операции» с этими фильтрами
   let reviewSection = null;      // создаётся сразу, как таблица готова: он считает карточки для значка в шапке
   let reviewCount = null;
   let tableReady = false;        // разделы «Импорт» и «Операции» доступны только при готовой таблице
@@ -155,11 +159,14 @@ export function startApp({
     reviewSection?.destroy();
     accountsSection?.destroy();
     homeSection?.destroy();
+    budgetsSection?.destroy();
     importSection = null;
     operationsSection = null;
     reviewSection = null;
     accountsSection = null;
     homeSection = null;
+    budgetsSection = null;
+    wantedBudgets = null;
     reviewCount = null;
     wantedFilters = null;
   }
@@ -209,18 +216,10 @@ export function startApp({
     const links = {};
     for (const entry of NAV) {
       const item = make('li');
-      const content = [icon(entry.icon, 'ico nav-ico'), make('span', 'nav-lbl', entry.label)];
-      if (entry.soon) {
-        const off = make('span', 'nav-item nav-soon');
-        off.setAttribute('title', SOON_HINT);
-        off.append(...content, make('span', 'pill nav-pill', 'скоро'));
-        item.append(off);
-      } else {
-        links[entry.id] = make('a', 'nav-item');
-        links[entry.id].append(...content);
-        scrollTopWhenCurrent(links[entry.id], entry.id);
-        item.append(links[entry.id]);
-      }
+      links[entry.id] = make('a', 'nav-item');
+      links[entry.id].append(icon(entry.icon, 'ico nav-ico'), make('span', 'nav-lbl', entry.label));
+      scrollTopWhenCurrent(links[entry.id], entry.id);
+      item.append(links[entry.id]);
       list.append(item);
     }
     nav.append(list);
@@ -292,8 +291,10 @@ export function startApp({
     shell.reviewSlot.hidden = current !== 'review';
     shell.accountsSlot.hidden = current !== 'accounts';
     shell.homeSlot.hidden = current !== 'home';
+    shell.budgetsSlot.hidden = current !== 'budgets';
     shell.operationsActions.hidden = current !== 'operations';
     shell.accountsActions.hidden = current !== 'accounts';
+    shell.budgetsActions.hidden = current !== 'budgets';
     if (!tableReady) destroySections();
     renderNav(current);
     renderTableBanner(current);
@@ -327,7 +328,7 @@ export function startApp({
       if (!accountsSection) {
         accountsSection = safeMount(shell.accountsSlot, () => mountAccounts({
           root: shell.accountsSlot, documentRef, actionsRoot: shell.accountsActions, loadTransactions: link.loadTransactions, editor: link.editor,
-          onChanged: (result) => { reviewSection?.apply(result); }, openOperations: (key) => { wantedFilters = { accounts: [key] }; },
+          onChanged: (result) => { reviewSection?.apply(result); }, openOperations: (wanted) => { wantedFilters = wanted; },
         }));
       } else if (changed) {
         accountsSection.reload();
@@ -337,10 +338,22 @@ export function startApp({
         homeSection = safeMount(shell.homeSlot, () => mountHome({
           root: shell.homeSlot, documentRef, loadTransactions: link.loadTransactions, editor: link.editor, reviewCount,
           onChanged: (result) => { reviewSection?.apply(result); }, openOperations: (filters) => { wantedFilters = filters; },
+          openBudgets: (wanted) => { wantedBudgets = wanted; },
         }));
       } else if (changed) {
         homeSection.reload();
       }
+    } else if (current === 'budgets' && link.editor) {
+      if (!budgetsSection) {
+        budgetsSection = safeMount(shell.budgetsSlot, () => mountBudgets({
+          root: shell.budgetsSlot, documentRef, actionsRoot: shell.budgetsActions, loadTransactions: link.loadTransactions, editor: link.editor,
+          onChanged: (result) => { reviewSection?.apply(result); }, openOperations: (wanted) => { wantedFilters = wanted; },
+        }));
+      } else if (changed) {
+        budgetsSection.reload();
+      }
+      if (wantedBudgets) budgetsSection?.show?.(wantedBudgets);
+      wantedBudgets = null;
     }
     if (changed && shownSection !== null) windowRef?.scrollTo?.(0, 0);
     shownSection = current;
@@ -451,7 +464,8 @@ export function startApp({
     const headActions = make('div', 'page-actions');
     const operationsActions = make('div', 'slot');
     const accountsActions = make('div', 'slot');
-    headActions.append(operationsActions, accountsActions);
+    const budgetsActions = make('div', 'slot');
+    headActions.append(operationsActions, accountsActions, budgetsActions);
     head.append(title, note, headActions);
 
     const settings = make('div', 'grid two settings');
@@ -496,12 +510,14 @@ export function startApp({
     accountsSlot.hidden = true;
     const homeSlot = make('div');
     homeSlot.hidden = true;
-    main.append(bannerSlot, tableBannerSlot, head, settings, importSlot, operationsSlot, reviewSlot, accountsSlot, homeSlot);
+    const budgetsSlot = make('div');
+    budgetsSlot.hidden = true;
+    main.append(bannerSlot, tableBannerSlot, head, settings, importSlot, operationsSlot, reviewSlot, accountsSlot, homeSlot, budgetsSlot);
 
     workspace.append(header, main);
     wrap.append(aside, workspace);
     root.append(wrap);
-    shell = { statePill, loginValue, confirmSlot, bannerSlot, tableBanner: tableBannerSlot, tableBannerKey: '', exit, exitRow, navLinks, importLink, settingsLink, reviewLink, reviewBadge, reviewSlot, accountsSlot, homeSlot, operationsActions, accountsActions, title, note, settings, tablePill, importSlot, operationsSlot, sheetLinkRow, sheetLink };
+    shell = { statePill, loginValue, confirmSlot, bannerSlot, tableBanner: tableBannerSlot, tableBannerKey: '', exit, exitRow, navLinks, importLink, settingsLink, reviewLink, reviewBadge, reviewSlot, accountsSlot, homeSlot, budgetsSlot, operationsActions, accountsActions, budgetsActions, title, note, settings, tablePill, importSlot, operationsSlot, sheetLinkRow, sheetLink };
     // Клиент Sheets общий с разделами; тесты могут подменить createApi через sheetOptions.
     sheetCheck = mountSheetCheck({ root: sheetSlot, auth, documentRef, onState: onSheetState, createApi: () => link.getApi(), config: link.config ?? undefined, tableSync: link.tableSync ?? null, isBusy: () => Boolean(importSection?.isBusy?.()), ...sheetOptions });
     applySection();

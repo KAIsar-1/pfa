@@ -17,6 +17,7 @@ import { editTransactions } from './transaction-edit.js';
 import { createCategory, seedCategories } from './categories.js';
 import { addSpending, createCashAccount, moveToCash } from './cash-operations.js';
 import { saveAccount } from './accounts.js';
+import { saveBudgets } from './budgets.js';
 import { resolveConfig, readStoredSpreadsheetId, storeSpreadsheetId } from './spreadsheet-setting.js';
 
 /**
@@ -101,6 +102,9 @@ export function createSheetsLink({
     createCashAccount: write(createCashAccount),
     moveToCash: write(moveToCash),
     saveAccount: write(saveAccount),
+    // QUEUE-20: лимиты. Читаются отдельно: они нужны не всем разделам, и ошибка в листе Budgets не должна закрывать остальные.
+    loadBudgets: async () => (await readShared('Budgets')).rows.map((row) => row.values),
+    saveBudgets: write(saveBudgets),
     seedCategories: writing(() => seedCategories(getApi())),
     createCategory: writing((options) => createCategory(getApi(), options)),
   });

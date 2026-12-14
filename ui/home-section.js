@@ -3,10 +3,15 @@
  *
  * mountHomeSection({ root, documentRef, loadTransactions, editor, onChanged, openOperations, reviewCount }) -> { reload, setReview, destroy }
  *   openOperations({ accounts, month, type, category }) — вызывается перед переходом по ссылке в «Операции»;
+ *   openBudgets({ month, accounts }) — то же перед переходом в «Бюджеты»;
  *   setReview(число | null) — сколько карточек ждут в «Требуют проверки».
  * Сети и входа модуль не знает. Весь текст выводится через textContent.
  */
+import { createAccountFilter } from './account-filter.js';
 import { openBalanceDays } from './balance-dialog.js';
+import { createBudgetForm } from './budget-form.js';
+import { budgetBook } from './budgets-model.js';
+import { todayOf } from './cash-form.js';
 import { barOf, createSvg, createWidthWatch, donutChart, flowChart, lineChart } from './charts.js';
 import { createDialogs } from './dialogs.js';
 import { categoryRows, changeText, dayName, dayText, donutSlices, flowOf, homeData, monthShort, otherText, periodTitle, shareText } from './home-model.js';
@@ -15,10 +20,11 @@ import { DASH, accountLabels, categoryView, formatPlain, formatShort, hiddenAcco
 
 const PHONE = '(max-width: 600px)';
 const PARTS = ['Обзор', 'Движение', 'Расходы'];
+const EDGE_LIMIT = 4;
 const CHARTS = [['flow', 'Схема'], ['donut', 'Круг'], ['days', 'По дням'], ['months', 'По месяцам']];
 const cell = (value) => (value == null ? '' : String(value));
 
-export function mountHomeSection({ root, documentRef = document, windowRef = documentRef?.defaultView ?? null, loadTransactions, editor, onChanged = () => {}, openOperations = () => {}, reviewCount = null } = {}) {
+export function mountHomeSection({ root, documentRef = document, windowRef = documentRef?.defaultView ?? null, loadTransactions, editor, onChanged = () => {}, openOperations = () => {}, openBudgets = () => {}, reviewCount = null } = {}) {
   if (!root || typeof root.replaceChildren !== 'function') throw new TypeError('root обязателен.');
   if (typeof loadTransactions !== 'function' || !editor) throw new TypeError('loadTransactions и editor обязательны.');
   const section = documentRef.createElement('section');
@@ -35,6 +41,7 @@ export function mountHomeSection({ root, documentRef = document, windowRef = doc
   let loading = false;
   let items = [];
   let context = null;      // { categories, events, imports, accounts }
+  let budgets = null;      // строки листа Budgets; null — не прочитались
   let data = null;         // homeData для выбранного периода и счетов
   let labels = new Map();
   let month = null;        // null — ещё не выбирали: последний месяц с операциями
@@ -46,15 +53,15 @@ export function mountHomeSection({ root, documentRef = document, windowRef = doc
   let balanceButton = null;
   const accounts = new Set();
   const openers = new Map(); // id операции -> кнопка
+  let budgetButtons = new Map(); // id лимита -> кнопка
 
   const toolbar = make('div', 'toolbar');
   toolbar.hidden = true;
   const monthSelect = make('select', 'field');
   monthSelect.setAttribute('aria-label', 'Период');
   monthSelect.addEventListener('change', () => { month = monthSelect.value; render(); });
-  const accountButton = button('field account-filter', undefined, openAccounts);
-  accountButton.setAttribute('aria-haspopup', 'dialog');
-  toolbar.append(monthSelect, accountButton);
+  const filter = createAccountFilter({ dialogs, accounts, onChange: () => render() });
+  toolbar.append(monthSelect, filter.node);
   const reviewHost = make('div', 'slot');
   const body = make('div');
   section.append(toolbar, body);
@@ -79,8 +86,10 @@ export function mountHomeSection({ root, documentRef = document, windowRef = doc
   async function run(id) {
     let loaded = null;
     try {
-      const [sheet, extra] = await Promise.all([loadTransactions(), editor.load()]);
-      if (Array.isArray(sheet?.rows) && extra) loaded = { rows: sheet.rows, extra };
+      // Ошибка в листе Budgets не закрывает «Главную»: без лимитов остаётся только их карточка.
+      const limits = editor.loadBudgets ? editor.loadBudgets().catch(() => null) : null;
+      const [sheet, extra, rows] = await Promise.all([loadTransactions(), editor.load(), limits]);
+      if (Array.isArray(sheet?.rows) && extra) loaded = { rows: sheet.rows, extra, budgets: rows };
     } catch { /* сообщение ниже */ }
     if (destroyed || id !== generation) return;
     loading = false;
@@ -91,6 +100,7 @@ export function mountHomeSection({ root, documentRef = document, windowRef = doc
       return;
     }
     context = loaded.extra;
+    budgets = loaded.budgets;
     const cancelled = new Set(context.imports.filter((row) => row.ImportStatus === 'Cancelled').map((row) => cell(row.ImportID)));
     items = loaded.rows.map(toItem).filter((item) => !item.archived || !cancelled.has(cell(item.values.ImportID)));
     render();
@@ -102,6 +112,7 @@ export function mountHomeSection({ root, documentRef = document, windowRef = doc
     const known = new Set(context.events.map((event) => event.ChangeID));
     context.events.push(...result.events.filter((event) => !known.has(event.ChangeID)));
     if (result.accounts) context.accounts = result.accounts;
+    if (result.budgets) budgets = result.budgets;
     items = mergeRows(items, result.transactions);
     render();
     if (loading) reload(); // таблица перечитывалась во время записи и могла отдать прежние строки
@@ -123,7 +134,7 @@ export function mountHomeSection({ root, documentRef = document, windowRef = doc
     if (!context) return;
     labels = accountLabels(items, context.accounts);
     const hidden = hiddenAccounts(context.accounts);
-    for (const key of [...accounts]) if (!labels.has(key) || hidden.has(key)) accounts.delete(key);
+    filter.drop(labels, hidden);
     data = homeData(items, context, { month: month ?? '', accounts });
     if (month === null || (month && !data.months.includes(month))) {
       month = data.months[0] ?? '';
@@ -166,31 +177,7 @@ export function mountHomeSection({ root, documentRef = document, windowRef = doc
       return option;
     }));
     monthSelect.value = month;
-    const names = [...accounts].map((key) => labels.get(key));
-    const text = names.length === 0 ? 'Все счета' : names.length === 1 ? names[0] : `Счетов: ${names.length}`;
-    const arrow = make('span', null, '▾');
-    arrow.setAttribute('aria-hidden', 'true');
-    accountButton.replaceChildren(make('span', 'account-name', text), arrow);
-    accountButton.setAttribute('aria-label', `Фильтр по счетам: ${text}`);
-    accountButton.className = `field account-filter${names.length ? ' is-on' : ''}`;
-    accountButton.hidden = [...labels.keys()].filter((key) => !hidden.has(key)).length < 2;
-  }
-
-  function openAccounts() {
-    const hidden = hiddenAccounts(context.accounts);
-    const rows = [...labels].filter(([key]) => !hidden.has(key)).map(([key, label]) => {
-      const row = make('label', 'check is-option');
-      const input = make('input');
-      input.type = 'checkbox';
-      input.checked = accounts.has(key);
-      input.addEventListener('change', () => { if (input.checked) accounts.add(key); else accounts.delete(key); render(); });
-      row.append(input, make('span', null, label));
-      return row;
-    });
-    dialogs.open({
-      title: 'Счета', body: rows, returnFocus: () => accountButton,
-      foot: (view) => [button('secondary', 'Все счета', () => { accounts.clear(); render(); view.close(); }), button('primary', 'Готово', view.close)],
-    });
+    filter.update(labels, hidden);
   }
 
   // ---- телефон: части листаются ----
@@ -471,8 +458,35 @@ export function mountHomeSection({ root, documentRef = document, windowRef = doc
     const biggest = cardOf('Крупнейшие траты');
     biggest.append(operationList(data.biggest, 'Расходов за этот период нет.'));
     const grid = make('div', 'grid two');
-    grid.append(card, biggest);
-    return [grid];
+    grid.append(edgeCard(), biggest);
+    return [card, grid];
+  }
+
+  // ---- «Бюджеты на пределе» ----
+  const bookNow = () => budgetBook(items, context, budgets ?? [], { accounts, today: todayOf() });
+  const limitForm = createBudgetForm({ dialogs, documentRef, edit, editor, book: bookNow, openOperations });
+  function edgeCard() {
+    const book = bookNow();
+    const at = month || book.latest;
+    const link = make('a', 'btn secondary', 'Все бюджеты');
+    link.setAttribute('href', '#budgets');
+    link.addEventListener('click', () => openBudgets({ month: at, accounts: [...accounts] }));
+    const card = cardOf('Бюджеты на пределе', link);
+    budgetButtons = new Map();
+    if (!budgets) { card.append(make('p', 'muted', 'Лимиты не загрузились. Откройте «Бюджеты», чтобы увидеть причину.')); return card; }
+    const rows = book.onEdge(at);
+    for (const item of rows.slice(0, EDGE_LIMIT)) {
+      const node = limitForm.row(item, () => limitForm.open({ budget: item.budget, returnFocus: () => budgetButtons.get(item.budget.id) ?? link }));
+      budgetButtons.set(item.budget.id, node);
+      card.append(node);
+    }
+    if (!rows.length) {
+      const own = book.budgets.filter((item) => item.month === at);
+      const filtered = 'У выбранных счетов нет лимитов на пределе. Общие лимиты по счетам не делятся.';
+      card.append(make('p', 'muted', !own.length ? `Лимитов на ${monthTitle(at).toLowerCase()} нет.` : accounts.size ? filtered : 'Лимитов на пределе нет.'));
+    } else if (rows.length > EDGE_LIMIT) card.append(make('p', 'muted tiny budget-foot', `Ещё на пределе: ${rows.length - EDGE_LIMIT}.`));
+    if (!month && rows.length) card.append(make('p', 'muted tiny budget-foot', `За ${monthTitle(at).toLowerCase()}.`));
+    return card;
   }
 
   function destroy() {

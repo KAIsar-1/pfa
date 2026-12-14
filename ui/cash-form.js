@@ -21,7 +21,7 @@ export function todayOf(date = new Date()) {
   return `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())}`;
 }
 /** 250050 -> «2500,50» для поля ввода. */
-const inputMoney = (minor) => `${Math.floor(minor / 100)}${minor % 100 ? `,${String(minor % 100).padStart(2, '0')}` : ''}`;
+export const inputMoney = (minor) => `${Math.floor(minor / 100)}${minor % 100 ? `,${String(minor % 100).padStart(2, '0')}` : ''}`;
 
 export function createCashForms({ dialogs, editor, state, save, pickCategory, categoryTag, newId, unlinkChanges, today = todayOf }) {
   const { make, button } = dialogs;

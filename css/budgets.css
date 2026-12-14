@@ -1,0 +1,34 @@
+/* PFA — «Бюджеты», строка лимита и «Бюджеты на пределе» (QUEUE-20).
+   Подключать после css/home.css: тона полосок, строки месяцев и общие классы там. */
+.tone-plan{--tone:color-mix(in srgb,var(--muted) 55%,var(--card))}.tone-near{--tone:#c2700a}
+:is(.budgets-section,.budget-row,.budget-fact) .is-bad,.budgets-section .is-negative{color:var(--bad)}.budgets-section .is-credit{color:var(--good)}
+
+.stepper{display:flex;align-items:center;gap:6px;margin:0 0 14px}.stepper b{min-width:150px;text-align:center;font-size:16px}.stepper .round{font-size:20px;line-height:1}
+.budget-until{margin:0 0 14px}.budget-foot{margin:10px 0 0}
+.stats.budget-stats{margin:0 0 18px}.budget-stats>div{background:var(--card)}.budget-stats b{font-size:20px}.budget-stats .delta{margin-top:2px}
+
+/* лимит: категория, факт из плана, полоска, остаток */
+.budget-row{display:block;width:100%;padding:13px 6px;border:0;border-bottom:1px solid var(--line);border-radius:0;background:none;color:var(--text);text-align:left;text-decoration:none;font-weight:400}
+.budget-row:hover,.budget-fact:hover{background:color-mix(in srgb,var(--soft) 45%,transparent)}.card>.budget-row:last-child{border-bottom:0}
+.budget-head{display:flex;align-items:baseline;justify-content:space-between;gap:12px}.budget-name{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;min-width:0}.budget-name .cat,.budget-name .pill{white-space:normal;overflow-wrap:anywhere}
+.budget-sum{flex:none;max-width:62%;text-align:right;font-variant-numeric:tabular-nums}
+.budget-row .bar{height:8px;margin:8px 0 0;background:var(--bg);border-radius:4px}
+.budget-note{display:flex;flex-wrap:wrap;justify-content:space-between;gap:0 10px;margin-top:5px;font-variant-numeric:tabular-nums}
+
+/* «По месяцам» */
+.budget-fact{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:52px;padding:8px 6px;border-bottom:1px solid var(--line);color:var(--text);text-decoration:none}.budget-fact:last-child{border-bottom:0}
+.budget-fact small{display:block}.budget-phone{display:none}.budget-phone .field{width:100%;margin-bottom:8px}
+.budget-table table{width:100%;border-collapse:separate;border-spacing:0}.budget-table :is(th,td){padding:0;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}.budget-table tbody tr:last-child>*{border-bottom:0}
+.budget-table tr>:first-child{position:sticky;left:0;z-index:1;background:var(--card);border-right:1px solid var(--line);text-align:left}.budget-table thead th:first-child{padding:0 12px;vertical-align:middle}
+.cell-button{display:block;width:100%;min-height:44px;padding:8px 12px;border:0;border-radius:0;background:none;color:inherit;text-align:inherit;text-decoration:none;font-size:13px}.cell-button:hover{background:var(--soft)}.cell-button small{display:block}
+.budget-table .cell-button .cat{white-space:normal;max-width:180px}
+
+@media(max-width:600px){
+.stepper{justify-content:space-between}.budget-stats b{font-size:16px}
+.budgets-section .toolbar .tabs{flex:1 1 200px;flex-wrap:nowrap}.budgets-section .toolbar .tab{padding:0 12px}.budgets-section .toolbar .account-filter{flex:1 1 104px;width:auto;padding:10px}
+.acc>.actions>*{padding:0 6px;white-space:nowrap}
+.budget-phone{display:block}.budget-wide{display:none}
+}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]) .tone-near{--tone:var(--warn)}}
+:root[data-theme=dark] .tone-near{--tone:var(--warn)}
+.budgets-section .banner>button{margin-left:auto}

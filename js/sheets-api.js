@@ -10,11 +10,13 @@ export const SHEET_SCHEMAS = Object.freeze({
   Categories: Object.freeze(['CategoryID','Name','ParentCategoryID','Type','IsActive']),
   Accounts: Object.freeze(['AccountID','Bank','AccountName','Currency','IsActive']),
   Transfers: Object.freeze(['TransferID','FromTransactionID','ToTransactionID','Amount','Currency','Status','ConfirmedAt','ConfirmedBy','CreatedAt','UpdatedAt']),
-  Budgets: Object.freeze(['BudgetID','Month','CategoryID','Limit','Currency']),
+  Budgets: Object.freeze(['BudgetID','Month','CategoryID','Limit','Currency','AccountID']),
   Rules: Object.freeze(['RuleID','MatchType','Field','Pattern','Direction','CategoryID','SubcategoryID','Priority','Confidence','RequiresReview','IsActive','CreatedBy','UpdatedAt','UpdatedBy']),
   Settings: Object.freeze(['SchemaVersion','ApplicationVersion','DefaultCurrency','LastSync','UserPreferences']),
 });
 export const SHEET_ORDER = Object.freeze(Object.keys(SHEET_SCHEMAS));
+// QUEUE-20 (W64): последние столбцы, которых в таблицах прежних версий нет. Без них лист годен, значение читается пустым.
+const OPTIONAL_TAIL = Object.freeze({ Budgets: 1 });
 export const SCHEMA_VERSION = '1.3';
 const DEFAULT_BASE_URL = 'https://sheets.googleapis.com/v4';
 const DEFAULT_SHEET_NAMES = new Set(['Sheet1', 'Лист1']);
@@ -43,7 +45,9 @@ export function validateSheetHeaders(sheetName, actualHeaders) {
   const expected = SHEET_SCHEMAS[sheetName];
   if (!expected) return { ok: false, code: 'UNKNOWN_SHEET', expected: null, actual: actualHeaders ?? [] };
   const actual = Array.isArray(actualHeaders) ? actualHeaders : [];
-  const missing = expected.filter((header, index) => actual[index] !== header);
+  const required = expected.length - (OPTIONAL_TAIL[sheetName] ?? 0);
+  const isBlank = (value) => value == null || value === '';
+  const missing = expected.filter((header, index) => actual[index] !== header && !(index >= required && isBlank(actual[index])));
   const extra = actual.slice(expected.length).filter((value) => value !== '');
   return { ok: missing.length === 0 && extra.length === 0, code: missing.length || extra.length ? 'SCHEMA_MISMATCH' : null, expected: [...expected], actual: [...actual], missing, extra };
 }
@@ -774,6 +778,83 @@ export function createSheetsApi({
     return result;
   }
 
+  /** Выполнить запись в общей очереди. */
+  function enqueue(execute) {
+    const result = writeQueue.then(execute, execute);
+    writeQueue = result.then(() => undefined, () => undefined);
+    return result;
+  }
+
+  // QUEUE-20 (W64): дописать заголовок AccountID в лист Budgets прежней таблицы. Пишется одна ячейка, и только
+  // когда столбец под ней пуст: чужие данные под этим заголовком стали бы счетами.
+  async function ensureBudgetAccountColumn() {
+    const headers = SHEET_SCHEMAS.Budgets;
+    const place = headers.indexOf('AccountID');
+    return enqueue(async () => {
+      const before = await readSheet('Budgets');
+      if (before.headers[place] === 'AccountID') return { ok: true, added: false };
+      if (before.values.some((row) => row?.[place] != null && row[place] !== '')) throw new SheetsApiError('SCHEMA_MISMATCH', `В листе Budgets столбец ${columnName(place)} занят. Освободите его: там должен быть AccountID.`);
+      try {
+        await request(`${root}/values:batchUpdate`, { method: 'POST', readOnly: false, body: { valueInputOption: 'RAW', data: [{ range: `'Budgets'!${columnName(place)}1`, majorDimension: 'ROWS', values: [['AccountID']] }] } });
+      } catch (error) {
+        if (!isUnknownWrite(error)) throw error;
+      }
+      let after;
+      try { after = await readSheet('Budgets'); } catch {
+        throw new SheetsApiError('UPDATE_VERIFICATION_UNKNOWN', 'Изменения отправлены, но проверить их не удалось. Повторите действие.', { details: { writeOutcome: 'UNKNOWN' } });
+      }
+      if (after.headers[place] !== 'AccountID') throw new SheetsApiError('POST_WRITE_CONFLICT', 'Столбец AccountID в листе Budgets не появился.');
+      return { ok: true, added: true };
+    });
+  }
+
+  /**
+   * QUEUE-20 (W65): изменить или удалить строки Budgets. UpdatedAt в листе нет, поэтому сравниваются прежние значения.
+   * items: [{ budgetId, expected, next }] — значения всех столбцов; next: null очищает строку (пустые строки не читаются).
+   * Строка, где уже next, не переписывается: повтор после сбоя продолжает с того же места.
+   */
+  async function updateBudgetRows(items) {
+    const headers = SHEET_SCHEMAS.Budgets;
+    if (!Array.isArray(items) || !items.length) throw new SheetsApiError('EMPTY_BATCH', 'Пакет изменений пуст.');
+    const prepared = items.map(({ budgetId, expected, next }) => {
+      if (typeof budgetId !== 'string' || !budgetId || !expected) throw new SheetsApiError('INVALID_KEY', 'Требуются BudgetID и прежние значения.');
+      const full = (values) => toRowValues('Budgets', { ...values, BudgetID: budgetId });
+      return { budgetId, expected: full(expected), next: next ? full(next) : null };
+    });
+    if (new Set(prepared.map((item) => item.budgetId)).size !== prepared.length) throw new SheetsApiError('DUPLICATE_KEY', 'Лимит выбран дважды.');
+    const find = (sheet, budgetId) => {
+      const found = sheet.rows.filter(({ values }) => String(values.BudgetID ?? '') === budgetId);
+      if (found.length > 1) throw new SheetsApiError('DUPLICATE_KEY', 'BudgetID встречается в листе Budgets несколько раз.');
+      return found[0] ?? null;
+    };
+    const isDone = (row, next) => (next ? Boolean(row) && rowsEqual('Budgets', row.rawValues, next) : !row);
+    return enqueue(async () => {
+      const before = await readSheet('Budgets');
+      const data = [];
+      for (const { budgetId, expected, next } of prepared) {
+        const row = find(before, budgetId);
+        if (isDone(row, next)) continue;
+        if (!row || !rowsEqual('Budgets', row.rawValues, expected)) throw new SheetsApiError('VERSION_CONFLICT', 'Лимит изменился после открытия. Сохранение остановлено.');
+        // Столбца AccountID может ещё не быть: пустое значение в него не пишется.
+        const values = next ?? headers.map(() => '');
+        const width = before.headers.length < headers.length && values.at(-1) === '' ? headers.length - 1 : headers.length;
+        data.push({ range: `'Budgets'!A${row.rowNumber}:${columnName(width - 1)}${row.rowNumber}`, majorDimension: 'ROWS', values: [values.slice(0, width)] });
+      }
+      if (!data.length) return { ok: true, updatedRows: 0 };
+      try {
+        await request(`${root}/values:batchUpdate`, { method: 'POST', readOnly: false, body: { valueInputOption: 'RAW', data } });
+      } catch (error) {
+        if (!isUnknownWrite(error)) throw error;
+      }
+      let after;
+      try { after = await readSheet('Budgets'); } catch {
+        throw new SheetsApiError('UPDATE_VERIFICATION_UNKNOWN', 'Изменения отправлены, но проверить их не удалось. Повторите действие.', { details: { writeOutcome: 'UNKNOWN' } });
+      }
+      if (!prepared.every(({ budgetId, next }) => isDone(find(after, budgetId), next))) throw new SheetsApiError('POST_WRITE_CONFLICT', 'Контрольное чтение после записи выявило расхождение. Проверьте лист Budgets.');
+      return { ok: true, updatedRows: data.length };
+    });
+  }
+
   // QUEUE-18 (W55): название и видимость счёта. В Accounts нет UpdatedAt, поэтому чужая правка видна по прежним
   // значениям: запись идёт, только если обе ячейки те же, что видел пользователь. Уже записанное — готово.
   async function updateAccountRow(accountId, { bank, expected, changes } = {}) {
@@ -810,5 +891,5 @@ export function createSheetsApi({
     return result;
   }
 
-  return Object.freeze({ readSheet, updateAccountRow, appendRowsBatch, updateRowOptimistic, updateTransactionsBatch, updateImportLogStatus, cancelImportLog, archiveImportTransactions, updateDuplicateDecision, inspectSpreadsheet, initializeSheets, schemas: SHEET_SCHEMAS, sheetOrder: SHEET_ORDER });
+  return Object.freeze({ readSheet, updateAccountRow, ensureBudgetAccountColumn, updateBudgetRows, appendRowsBatch, updateRowOptimistic, updateTransactionsBatch, updateImportLogStatus, cancelImportLog, archiveImportTransactions, updateDuplicateDecision, inspectSpreadsheet, initializeSheets, schemas: SHEET_SCHEMAS, sheetOrder: SHEET_ORDER });
 }

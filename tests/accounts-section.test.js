@@ -45,7 +45,7 @@ async function setup({ transactions = [txValues('A')], imports = [imp('IMP')], a
   const actionsRoot = new FakeEl('div');
   const opened = [];
   const common = { root, actionsRoot, documentRef: fakeDocument(), windowRef: null, editor: link.editor, loadTransactions: link.loadTransactions };
-  const section = screen === 'accounts' ? mountAccountsSection({ ...common, openOperations: (key) => opened.push(key) })
+  const section = screen === 'accounts' ? mountAccountsSection({ ...common, openOperations: (filters) => opened.push(filters) })
     : screen === 'review' ? mountReviewSection({ ...common, loadReview: link.loadReview, resolveDuplicate: link.resolveDuplicate })
       : mountOperationsSection(common);
   await settle();
@@ -128,7 +128,7 @@ test('W53: карточки, итог, период и переход к опе�
   fire(select, 'change');
   assert.match(plain(textOf(ctx.cards()[0])), /Расходы −1 007,00 ₸/);
   ctx.cards()[0].find((n) => n.tagName === 'a').click();
-  assert.deepEqual(ctx.opened, ['Kaspi|KZ00TEST4417']);
+  assert.deepEqual(ctx.opened, [{ accounts: ['Kaspi|KZ00TEST4417'] }]);
   ctx.section.destroy();
   assert.equal(ctx.actionsRoot.children.length, 0);
 });
@@ -354,7 +354,7 @@ test('каркас: «Счета» — ссылка меню; «Операции
   const current = root.find((n) => n.tagName === 'a' && n.attrs['aria-current'] === 'page');
   assert.equal(current.attrs.href, '#accounts');
   const go = (hash) => { win.location.hash = hash; for (const fn of [...listeners]) fn(); };
-  accounts.openOperations('Kaspi|1');
+  accounts.openOperations({ accounts: ['Kaspi|1'] });
   go('#operations');
   go('#accounts');
   go('#operations');
