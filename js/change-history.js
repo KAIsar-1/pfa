@@ -11,6 +11,7 @@ export const EDIT_REASON = Object.freeze({
   REVIEW: 'USER_REVIEWED',       // QUEUE-17: ответ в «Требуют проверки»
   LINK: 'USER_LINKED_TRANSFER',
   UNLINK: 'USER_UNLINKED_TRANSFER',
+  RULE: 'RULE_APPLIED',         // QUEUE-20: категорию новой операции поставило правило
   CREATE: 'USER_CREATED',        // QUEUE-18: строка внесена вручную или создана по нажатию пользователя
 });
 export const EDITABLE_FIELDS = Object.freeze(['CategoryID', 'Comment', 'Status', 'Type', 'TransferID', 'RelatedTransactionID', 'RelationshipStatus']);
@@ -36,7 +37,7 @@ export function appliedEvents(values, events) {
   return result;
 }
 
-/** Категория проставлена самим пользователем, а не вместе с похожими. Отмена возвращает прежний ответ. */
+/** Категория проставлена самим пользователем, а не вместе с похожими и не правилом. Отмена возвращает прежний ответ. */
 export function isManualCategory(values, events) {
   if (!text(values?.CategoryID)) return false;
   let skip = 0;
@@ -44,10 +45,13 @@ export function isManualCategory(values, events) {
     if (event.Field !== 'CategoryID') continue;
     if (event.Reason === EDIT_REASON.UNDO) { skip += 1; continue; }
     if (skip > 0) { skip -= 1; continue; }
-    return event.Reason !== EDIT_REASON.SIMILAR;
+    return event.Reason !== EDIT_REASON.SIMILAR && event.Reason !== EDIT_REASON.RULE;
   }
   return true; // значение вписано в таблицу руками
 }
+
+/** Категория стоит такая, какую при импорте поставило правило. */
+export const isRuleCategory = (values, events) => text(values?.CategoryID) !== '' && appliedEvents(values, events).find((event) => event.Field === 'CategoryID')?.Reason === EDIT_REASON.RULE;
 
 /** Последнее исключение сделал пользователь: только такую операцию можно вернуть. */
 export function isUserExcluded(values, events) {

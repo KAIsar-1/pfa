@@ -541,6 +541,8 @@ export function mountImportSection({
         (possibleDuplicateCount > 0
           ? '; записано возможных дубликатов (та же дата и сумма) — ' + possibleDuplicateCount + ', решите по ним в разделе «Операции»'
           : '') +
+        (Number(result.categorizedCount) > 0 ? '; категория поставлена по вашим правилам — ' + Number(result.categorizedCount) : '') +
+        (result.ruleWarning ? '. ' + result.ruleWarning.replace(/\.$/, '') : '') +
         '. Статус: ' + IMPORT_STATUS_LABELS[result.importStatus] + '.';
 
       const kind = warning ? 'wn' : 'ok';

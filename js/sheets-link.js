@@ -18,6 +18,7 @@ import { createCategory, seedCategories } from './categories.js';
 import { addSpending, createCashAccount, moveToCash } from './cash-operations.js';
 import { saveAccount } from './accounts.js';
 import { saveBudgets } from './budgets.js';
+import { rememberRule, saveRules } from './rules.js';
 import { resolveConfig, readStoredSpreadsheetId, storeSpreadsheetId } from './spreadsheet-setting.js';
 
 /**
@@ -105,6 +106,14 @@ export function createSheetsLink({
     // QUEUE-20: лимиты. Читаются отдельно: они нужны не всем разделам, и ошибка в листе Budgets не должна закрывать остальные.
     loadBudgets: async () => (await readShared('Budgets')).rows.map((row) => row.values),
     saveBudgets: write(saveBudgets),
+    // Правила категорий и «Скачать данные» в «Настройках»: история и импорты там не нужны.
+    loadRules: async () => (await readShared('Rules')).rows.map((row) => row.values),
+    saveRules: write(saveRules),
+    rememberRule: write(rememberRule),
+    async loadLists() {
+      const [categories, accounts] = await Promise.all(['Categories', 'Accounts'].map(async (name) => (await readShared(name)).rows.map((row) => row.values)));
+      return { categories, accounts };
+    },
     seedCategories: writing(() => seedCategories(getApi())),
     createCategory: writing((options) => createCategory(getApi(), options)),
   });

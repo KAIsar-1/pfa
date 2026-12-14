@@ -8,7 +8,8 @@ import { fromTransactionRows, toTransactionRows, toImportDuplicateRow, toImportL
 import { SHEET_SCHEMAS, SCHEMA_VERSION } from './sheets-api.js';
 import { parseMinor, NormalizationError } from './normalizer.js';
 import { findDuplicates } from './duplicate-check.js';
-import { isUserExcluded } from './change-history.js';
+import { EDIT_REASON, isUserExcluded } from './change-history.js';
+import { applyRules, loadImportRules } from './rule-import.js';
 
 const newId = () => globalThis.crypto.randomUUID();
 const blank = (value) => value == null || value === '';
@@ -256,6 +257,27 @@ async function makeChangeRows(transactions, importId, state, now, existingRows =
       Field: '', OldValue: '', NewValue: '', ChangeType: 'Created', ChangedAt: now,
       ChangedBy: 'User', Source: 'Import', RelatedEntityType: '', RelatedEntityID: '',
       Reason: `Import ${importId}`,
+    });
+  }
+  return rows;
+}
+
+/**
+ * QUEUE-20 (W69): one event per operation whose category was set by a rule, so that the history names the rule and the
+ * category does not look like a manual one. Edits are blocked while the import is Processing, so on a resume a category
+ * in the sheet can only come from a rule. A row already written is reused by its key.
+ */
+async function makeRuleRows(transactions, importId, state, now, existingRows = []) {
+  const known = new Map(existingRows.map((row) => [row.ChangeID, row]));
+  const rows = [];
+  for (const tx of transactions) {
+    if (blank(tx.categoryId)) continue;
+    const id = await stableUuid(`pfa-change|${tx.transactionId}|Rule`);
+    const ruleId = state.ruleIds?.get(tx.transactionId) ?? '';
+    rows.push(known.get(id) ?? {
+      ChangeID: id, ChangeGroupID: state.changeGroupId, EntityType: 'Transaction', EntityID: tx.transactionId, TransactionID: tx.transactionId,
+      Field: 'CategoryID', OldValue: '', NewValue: tx.categoryId, ChangeType: 'Update', ChangedAt: now,
+      ChangedBy: 'Rule', Source: 'Import', RelatedEntityType: ruleId ? 'Rule' : '', RelatedEntityID: ruleId, Reason: EDIT_REASON.RULE,
     });
   }
   return rows;
@@ -517,7 +539,7 @@ async function commitImportUnlocked({ sheetsApi, preview, fileInfo = {}, now = n
       // same operations. TransactionIDs stay stable (W15: derived from ImportID and the operation). ChangeLog and
       // ImportDuplicates rows already written are reused by their keys; the registered ImportLog row
       // (importLogProcessing) is kept as written, its counters are replaced by the final status update.
-      for (const key of ['externalDuplicates', 'possibleDuplicates', 'transactions', 'changeRows', 'duplicateRows', 'expectedFromPreview']) delete state[key];
+      for (const key of ['externalDuplicates', 'possibleDuplicates', 'transactions', 'changeRows', 'duplicateRows', 'expectedFromPreview', 'ruleIds', 'ruleWarning']) delete state[key];
     }
     const stableNow = new Date(state.createdAt);
 
@@ -540,6 +562,10 @@ async function commitImportUnlocked({ sheetsApi, preview, fileInfo = {}, now = n
     }
     if (!state.transactions) {
       const confirmed = confirmDrafts({ ...prepared, duplicates: state.externalDuplicates }, { existing, now: stableNow });
+      // QUEUE-20 (W69): rules set the category once, here. Nothing is written yet, so a failed read is safe to retry.
+      const ruleSet = await loadImportRules(sheetsApi);
+      state.ruleWarning = ruleSet.warning;
+      state.ruleIds = applyRules(confirmed.transactions, ruleSet);
       const alreadyInThisImport = existing.filter((tx) => tx.importId === prepared.importId);
       const allById = new Map(alreadyInThisImport.map((tx) => [tx.transactionId, tx]));
       for (const tx of confirmed.transactions) allById.set(tx.transactionId, tx);
@@ -547,7 +573,9 @@ async function commitImportUnlocked({ sheetsApi, preview, fileInfo = {}, now = n
     }
     if (!state.changeRows) {
       const changeLogRead = await sheetsApi.readSheet('ChangeLog');
-      state.changeRows = await makeChangeRows(state.transactions, prepared.importId, state, state.createdAt, changeLogRead.rows.map((row) => row.values));
+      const logged = changeLogRead.rows.map((row) => row.values);
+      state.changeRows = await makeChangeRows(state.transactions, prepared.importId, state, state.createdAt, logged);
+      state.changeRows.push(...await makeRuleRows(state.transactions, prepared.importId, state, state.createdAt, logged));
     }
     if (!state.duplicateRows) {
       // W8: a possible duplicate is logged only for a draft that this import actually writes.
@@ -632,7 +660,7 @@ async function commitImportUnlocked({ sheetsApi, preview, fileInfo = {}, now = n
       : null;
     const transactionWarnings = prepared.drafts.flatMap((draft) => draft.validationWarnings ?? []);
     const transactionErrors = prepared.drafts.flatMap((draft) => draft.validationErrors ?? []);
-    const warningMessages = [...(prepared.report?.checks ?? []).filter((item) => item.severity === 'warning').map((item) => item.message), ...transactionWarnings, ...(prepared.warnings ?? []), possibleWarning, resumeWarning].filter(Boolean);
+    const warningMessages = [...(prepared.report?.checks ?? []).filter((item) => item.severity === 'warning').map((item) => item.message), ...transactionWarnings, ...(prepared.warnings ?? []), possibleWarning, resumeWarning, state.ruleWarning].filter(Boolean);
     const errorMessages = [...(prepared.report?.checks ?? []).filter((item) => item.severity === 'error').map((item) => item.message), ...transactionErrors].filter(Boolean);
     const finalStatus = errorMessages.length > 0 || (prepared.rejected?.length ?? 0) > 0 || (prepared.unmapped?.length ?? 0) > 0 || warningMessages.length > 0
       ? 'CompletedWithWarnings' : 'Completed';
@@ -640,7 +668,7 @@ async function commitImportUnlocked({ sheetsApi, preview, fileInfo = {}, now = n
       ImportStatus: finalStatus, ImportedCount: importedCount, DuplicateCount: duplicateCount,
       ErrorCount: errorMessages.length,
       WarningCount: warningMessages.length,
-      Warnings: formatWarnings([...(prepared.report?.checks ?? []).map((item) => item.message), ...transactionErrors, ...transactionWarnings, ...(prepared.warnings ?? []), possibleWarning, resumeWarning].filter(Boolean)),
+      Warnings: formatWarnings([...(prepared.report?.checks ?? []).map((item) => item.message), ...transactionErrors, ...transactionWarnings, ...(prepared.warnings ?? []), possibleWarning, resumeWarning, state.ruleWarning].filter(Boolean)),
     };
     try {
       await sheetsApi.updateImportLogStatus(prepared.importId, finalChanges);
@@ -658,7 +686,7 @@ async function commitImportUnlocked({ sheetsApi, preview, fileInfo = {}, now = n
     }
     // W21: only when this file has more than one ImportLog row; a single import costs no extra read.
     const supersededCount = contenders.length < 2 ? 0 : await supersedeLosers(sheetsApi, { winnerImportId: prepared.importId, isSameFile, txImportIds: new Set(afterTransactions.rows.map(({ values }) => values.ImportID)) });
-    return { importId: prepared.importId, importStatus: finalStatus, importedCount, duplicateCount, possibleDuplicateCount, supersededCount, recoveryState: state };
+    return { importId: prepared.importId, importStatus: finalStatus, importedCount, duplicateCount, possibleDuplicateCount, supersededCount, categorizedCount: writtenRows.filter(({ values }) => !blank(values.CategoryID)).length, ruleWarning: state.ruleWarning ?? null, recoveryState: state };
   } catch (error) {
     const code = error instanceof ImportCommitError ? error.code : mapError(error);
     const recoverable = RECOVERABLE_CONFLICTS.has(error?.code) ? true : null;

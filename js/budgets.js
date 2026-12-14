@@ -85,7 +85,7 @@ export const saveBudgets = async (options = {}) => withEditLock(options, async (
         if (!isDone) {
           if (!row || !sameBudget(row, expected)) fail('CONFLICT', 'Лимит успели изменить в другом месте. Ничего не записано. Обновите список и повторите.');
           if (twin && budgetKey(next) !== budgetKey(expected)) fail('EXISTS', 'Такой лимит уже есть. Обновите список и измените его.');
-          updated.push({ budgetId: key, expected: sheet[rows.indexOf(row)], next: next ? toRow(key, next) : null });
+          updated.push({ key, expected: sheet[rows.indexOf(row)], next: next ? toRow(key, next) : null });
         }
       }
       if (next) planned.set(key, { ...next, id: key }); else planned.delete(key);

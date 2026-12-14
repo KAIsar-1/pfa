@@ -12,7 +12,7 @@
 // - операция импорта связана с переводом (TransferID).
 // Сеть и токен этот модуль не знает: всё через sheetsApi.
 import { stableUuid, IMPORT_LOCK_NAME, WARNINGS_LIMIT } from './import-commit.js';
-import { REVIEWED } from './change-history.js';
+import { REVIEWED, isRuleCategory } from './change-history.js';
 
 export const RECENT_IMPORTS_LIMIT = 10;
 const FINISHED = new Set(['Completed', 'CompletedWithWarnings']);
@@ -38,6 +38,8 @@ function describe({ log, transactions, duplicates, changeLog }) {
   const logById = new Map(log.rows.map(({ values }) => [text(values.ImportID), values]));
   const archivedIds = new Set(transactions.rows.filter(({ values }) => values.Status === 'Archived').map(({ values }) => text(values.TransactionID)));
   const retyped = new Set(changeLog.rows.filter(({ values }) => values.Field === 'Type' && text(values.Reason).startsWith('USER_')).map(({ values }) => text(values.TransactionID)));
+  const byRule = new Map();
+  for (const { values } of changeLog.rows) if (values.Field === 'CategoryID') byRule.set(text(values.TransactionID), [...(byRule.get(text(values.TransactionID)) ?? []), values]);
   const label = (values) => [text(values?.Filename) || 'без имени файла', text(values?.ImportDate).slice(0, 10)].filter(Boolean).join(', ');
   return log.rows
     .filter(({ values }) => LISTED.has(text(values.ImportStatus)))
@@ -75,8 +77,8 @@ function describe({ log, transactions, duplicates, changeLog }) {
         status,
         operationCount: confirmed.length,
         archivedCount: own.length - confirmed.length,
-        // QUEUE-16, 17: импорт эти поля не ставит, значит, они внесены пользователем; смена типа видна только в истории
-        editedCount: confirmed.filter(({ values: own }) => text(own.CategoryID) || text(own.Comment) || text(own.RelatedTransactionID) || text(own.RelationshipStatus) === REVIEWED || retyped.has(text(own.TransactionID))).length,
+        // QUEUE-16, 17: эти поля внесены пользователем; смена типа видна только в истории. QUEUE-20: категорию могло поставить правило
+        editedCount: confirmed.filter(({ values: own }) => (text(own.CategoryID) && !isRuleCategory(own, byRule.get(text(own.TransactionID)) ?? [])) || text(own.Comment) || text(own.RelatedTransactionID) || text(own.RelationshipStatus) === REVIEWED || retyped.has(text(own.TransactionID))).length,
         cancelPending,
         canCancel: FINISHED.has(status) && !block,
         block,

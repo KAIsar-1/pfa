@@ -15,6 +15,7 @@ import { mountReviewSection } from './review-section.js';
 import { mountAccountsSection } from './accounts-section.js';
 import { mountBudgetsSection } from './budgets-section.js';
 import { mountHomeSection } from './home-section.js';
+import { mountSettingsSection } from './settings-section.js';
 
 /** login — ещё не входили; shell — вход действует; shell-relogin — сессия истекла, экран остаётся на месте. */
 export function pickScreen(status, everSignedIn) {
@@ -88,6 +89,7 @@ export function startApp({
   const mountAccounts = sections.mountAccounts ?? mountAccountsSection;
   const mountHome = sections.mountHome ?? mountHomeSection;
   const mountBudgets = sections.mountBudgets ?? mountBudgetsSection;
+  const mountSettings = sections.mountSettings ?? mountSettingsSection;
   const make = (tag, className, text) => {
     const node = documentRef.createElement(tag);
     if (className) node.className = className;
@@ -107,6 +109,7 @@ export function startApp({
   let accountsSection = null;
   let homeSection = null;
   let budgetsSection = null;
+  let settingsSection = null;    // «Правила категорий» и «Скачать данные»; остальные карточки «Настроек» живут в каркасе
   let wantedBudgets = null;      // переход с «Главной»: месяц и счета для «Бюджетов»
   let wantedFilters = null;      // переход из другого раздела: открыть «Операции» с этими фильтрами
   let reviewSection = null;      // создаётся сразу, как таблица готова: он считает карточки для значка в шапке
@@ -160,12 +163,14 @@ export function startApp({
     accountsSection?.destroy();
     homeSection?.destroy();
     budgetsSection?.destroy();
+    settingsSection?.destroy();
     importSection = null;
     operationsSection = null;
     reviewSection = null;
     accountsSection = null;
     homeSection = null;
     budgetsSection = null;
+    settingsSection = null;
     wantedBudgets = null;
     reviewCount = null;
     wantedFilters = null;
@@ -354,6 +359,12 @@ export function startApp({
       }
       if (wantedBudgets) budgetsSection?.show?.(wantedBudgets);
       wantedBudgets = null;
+    } else if (current === 'connection' && link.editor?.loadRules) {
+      if (!settingsSection) {
+        settingsSection = safeMount(shell.rulesSlot, () => mountSettings({ rulesRoot: shell.rulesSlot, exportRoot: shell.exportSlot, documentRef, loadTransactions: link.loadTransactions, editor: link.editor }));
+      } else if (changed) {
+        settingsSection.reload();
+      }
     }
     if (changed && shownSection !== null) windowRef?.scrollTo?.(0, 0);
     shownSection = current;
@@ -497,8 +508,13 @@ export function startApp({
     const themeCard = settingsCard('Оформление');
     themeCard.append(buildThemeRow());
     const side = make('div', 'stack');
-    side.append(accountCard, themeCard);
-    settings.append(tableCard, side);
+    // operations-section: цвета категорий, окна и галочки — как в разделах с операциями
+    const rulesSlot = make('div', 'operations-section');
+    const exportSlot = make('div', 'operations-section');
+    const left = make('div', 'stack');
+    left.append(tableCard, accountCard);
+    side.append(rulesSlot, exportSlot, themeCard);
+    settings.append(left, side);
 
     const importSlot = make('div');
     const operationsSlot = make('div');
@@ -517,7 +533,7 @@ export function startApp({
     workspace.append(header, main);
     wrap.append(aside, workspace);
     root.append(wrap);
-    shell = { statePill, loginValue, confirmSlot, bannerSlot, tableBanner: tableBannerSlot, tableBannerKey: '', exit, exitRow, navLinks, importLink, settingsLink, reviewLink, reviewBadge, reviewSlot, accountsSlot, homeSlot, budgetsSlot, operationsActions, accountsActions, budgetsActions, title, note, settings, tablePill, importSlot, operationsSlot, sheetLinkRow, sheetLink };
+    shell = { statePill, loginValue, confirmSlot, bannerSlot, tableBanner: tableBannerSlot, tableBannerKey: '', exit, exitRow, navLinks, importLink, settingsLink, reviewLink, reviewBadge, reviewSlot, accountsSlot, homeSlot, budgetsSlot, rulesSlot, exportSlot, operationsActions, accountsActions, budgetsActions, title, note, settings, tablePill, importSlot, operationsSlot, sheetLinkRow, sheetLink };
     // Клиент Sheets общий с разделами; тесты могут подменить createApi через sheetOptions.
     sheetCheck = mountSheetCheck({ root: sheetSlot, auth, documentRef, onState: onSheetState, createApi: () => link.getApi(), config: link.config ?? undefined, tableSync: link.tableSync ?? null, isBusy: () => Boolean(importSection?.isBusy?.()), ...sheetOptions });
     applySection();

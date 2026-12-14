@@ -2,12 +2,13 @@
  * QUEUE-16, 17: карточка операции, тип, категория, связь перевода, покупка для возврата и действия с выбранными.
  *
  * createOperationEditor({ dialogs, editor, state, onApplied, onCategories, onStale, focusItem, newId })
- *   editor — js/sheets-link.js: { edit, addSpending, createCashAccount, moveToCash, saveAccount, seedCategories, createCategory }; сети и входа модуль не знает.
+ *   editor — js/sheets-link.js: { edit, addSpending, createCashAccount, moveToCash, saveAccount, rememberRule, saveRules, seedCategories, createCategory }; сети и входа модуль не знает.
  *   state() -> { items, categories, events, imports, accounts, labels } — то, что сейчас показано.
  *   onApplied(result) — записано; onCategories(rows) — лист Categories изменился; onStale() — список нужно перечитать.
  */
 import { editBlock, pairTransferId } from '../js/transaction-edit.js';
 import { EDIT_REASON, REVIEWED, appliedEvents, isManualCategory } from '../js/change-history.js';
+import { invertRules, isPattern } from '../js/rules.js';
 import { DEFAULT_SPENDING, isCashLeg, isCashRow, isManualRow, isOpening, isSpending } from '../js/cash-account.js';
 import { createCashForms } from './cash-form.js';
 import { DASH, HIDDEN_LABEL, categoryLook, fold, formatPlain, hasCategory, hiddenAccounts, isEditable, isLinked, ofOperations, parseDate, plural, similarTo, typeChanges, typeLabel, typeOptions } from './operations-model.js';
@@ -32,6 +33,7 @@ const REASON_TEXT = {
   [EDIT_REASON.LINK]: 'перевод связан',
   [EDIT_REASON.UNLINK]: 'связь снята',
   [EDIT_REASON.CREATE]: 'внесено вручную',
+  [EDIT_REASON.RULE]: 'поставлено правилом при загрузке выписки',
 };
 const cell = (value) => (value == null ? '' : String(value));
 const cleanText = (value) => cell(value).replace(/\s+/g, ' ').trim();
@@ -73,8 +75,10 @@ export function createOperationEditor({ dialogs, editor, state, onApplied, onCat
    * Записать и показать итог. view — окно, из которого начали, или null (отмена из уведомления).
    * Повтор отправляет то же действие с тем же ключом: двойных записей не будет. Промис: записано ли с первого раза.
    * send(attempt) — другая запись вместо правки операций; undo(result) — чем её отменить: параметры save или null.
+   * rule — вместе с правкой запомнить правило категории (js/rules.js): сначала операции, потом правило.
    */
-  function save(view, { items = [], reason, message, undoable = true, send = null, undo: undoOf = null, after = null }) {
+  function save(view, { items = [], reason, message, undoable = true, send: ownSend = null, undo: undoOf = null, after = null, rule = null }) {
+    const send = rule ? (attempt) => editWithRule(attempt, rule) : ownSend;
     const attempt = { items, reason, operationId: newId(), now: new Date().toISOString() };
     const before = new Map(state().items.map((item) => [item.id, item.values]));
     const run = async () => {
@@ -93,14 +97,16 @@ export function createOperationEditor({ dialogs, editor, state, onApplied, onCat
       }
       onApplied(result);
       view?.close();
-      const back = send ? undoOf?.(result) : undoable ? {
-        items: items.map(({ transactionId, changes }) => ({
-          transactionId, expectedUpdatedAt: result.changedAt,
-          changes: Object.fromEntries(Object.keys(changes).map((field) => [field, cell(before.get(transactionId)?.[field])])),
-        })),
-      } : null;
+      const reverse = () => items.map(({ transactionId, changes }) => ({
+        transactionId, expectedUpdatedAt: result.changedAt,
+        changes: Object.fromEntries(Object.keys(changes).map((field) => [field, cell(before.get(transactionId)?.[field])])),
+      }));
+      const back = rule ? undoWithRule(reverse(), result.ruleChanges) : send ? undoOf?.(result) : undoable ? { items: reverse() } : null;
       const undo = back ? { label: 'Отменить', run: () => save(null, { reason: EDIT_REASON.UNDO, message: 'Изменение отменено', undoable: false, ...back }) } : null;
-      if (message) dialogs.toast(message, { action: undo });
+      if (result.ruleError) {
+        dialogs.toast(`${message}, но правило не создано. ${errorText(result.ruleError, 'Не удалось его записать.')}`, { error: true, action: { label: 'Повторить', run: () => save(null, { rule }) } });
+      } else if (rule) dialogs.toast([message, ruleText(result.ruleChanges)].filter(Boolean).join('. '), { action: undo });
+      else if (message) dialogs.toast(message, { action: undo });
       else dialogs.hideToast();
       after?.(result);
       return true;
@@ -119,6 +125,37 @@ export function createOperationEditor({ dialogs, editor, state, onApplied, onCat
     };
     return run();
   }
+
+  // ---- правило вместе с категорией ----
+
+  const NOTHING = Object.freeze({ transactions: [], events: [] });
+  /** Операции записаны, а правило нет: об этом говорит ruleError, сама правка не теряется. */
+  async function editWithRule(attempt, rule) {
+    const result = attempt.items.length ? await editor.edit(attempt) : NOTHING;
+    try {
+      const made = await editor.rememberRule({ rule, operationId: attempt.operationId, now: attempt.now });
+      return { ...result, events: [...result.events, ...made.events], ruleChanges: made.changes };
+    } catch (error) {
+      if (!attempt.items.length) throw error;
+      return { ...result, ruleError: error, ruleChanges: [] };
+    }
+  }
+  function undoWithRule(items, ruleChanges) {
+    if (!ruleChanges.length) return items.length ? { items } : null;
+    return {
+      items,
+      send: async (attempt) => {
+        const result = items.length ? await editor.edit(attempt) : NOTHING;
+        const made = await editor.saveRules({ changes: invertRules(ruleChanges), operationId: attempt.operationId, now: attempt.now });
+        return { ...result, events: [...result.events, ...made.events] };
+      },
+    };
+  }
+  const ruleText = ([made]) => (!made ? 'Такое правило уже есть' : made.expected ? 'Правило обновлено' : 'Правило создано');
+  /** Правило по этой операции: тот же текст описания и тот же вид. У внесённых вручную описание не из выписки. */
+  const canRule = (item) => cell(item.values.ImportID) !== '' && !isCashRow(item.values) && hasCategory(item) && isPattern(item.description);
+  const ruleOf = (item, categoryId) => ({ pattern: cleanText(item.description), type: item.type, categoryId });
+  const ruleRow = (item, onChange) => checkRow('Создать правило для новых выписок', `Если в описании есть «${item.description}». Записанные операции не изменятся.`, onChange);
 
   const change = (item, changes, reason) => ({ transactionId: item.id, expectedUpdatedAt: item.values.UpdatedAt, changes, ...(reason ? { reason } : {}) });
 
@@ -310,6 +347,9 @@ export function createOperationEditor({ dialogs, editor, state, onApplied, onCat
     manualBox.label.className = 'check is-nested';
     manualBox.label.hidden = true;
 
+    const ruleBox = ruleRow(item);
+    const ruleFor = () => !readOnly && type === item.type && category !== '' && canRule(item);
+
     const typeNote = make('p', 'muted tiny');
     if (types.length) {
       const wrap = make('label', 'fieldset');
@@ -337,7 +377,7 @@ export function createOperationEditor({ dialogs, editor, state, onApplied, onCat
     if (types.length ? types.some((key) => hasCategory({ type: key })) : hasCategory(item)) {
       const wrap = make('div', 'fieldset');
       categoryWrap = wrap;
-      const pick = button('field cat-field', undefined, () => pickCategory({ title: 'Категория', type, current: category, onPick: (id) => { category = id; paint(); pick.focus?.(); } }));
+      const pick = button('field cat-field', undefined, () => pickCategory({ title: 'Категория', type, current: category, onPick: (id) => { category = id; paint(); syncType(); pick.focus?.(); } }));
       const paint = () => {
         const arrow = make('span', 'chev', '▾');
         arrow.setAttribute('aria-hidden', 'true');
@@ -351,6 +391,7 @@ export function createOperationEditor({ dialogs, editor, state, onApplied, onCat
     body.push(purchaseWrap);
     if (similar.length) body.push(similarBox.label);
     if (manual.size) body.push(manualBox.label);
+    body.push(ruleBox.label);
     if (item.type === 'Transfer') body.push(transferBlock(item, readOnly, () => view));
 
     /** Показать поля, которые есть у выбранного типа. */
@@ -360,6 +401,7 @@ export function createOperationEditor({ dialogs, editor, state, onApplied, onCat
       if (categoryWrap) categoryWrap.hidden = !hasCategory({ type });
       purchaseWrap.hidden = type !== 'Refund';
       similarBox.label.hidden = type === 'Refund'; // у каждого возврата своя покупка
+      ruleBox.label.hidden = !ruleFor();
       const purchase = purchaseId ? items.find((entry) => entry.id === purchaseId) : null;
       const arrow = make('span', 'chev', '▾');
       arrow.setAttribute('aria-hidden', 'true');
@@ -415,10 +457,11 @@ export function createOperationEditor({ dialogs, editor, state, onApplied, onCat
       const together = similarBox.input.checked === true && type !== 'Refund'
         ? similar.filter((entry) => typeOptions(entry).includes(type) && (!manual.has(entry) || manualBox.input.checked === true) && Object.keys(common(entry)).length) : [];
       const list = [...(Object.keys(changes).length ? [change(item, changes)] : []), ...together.map((entry) => change(entry, common(entry), EDIT_REASON.SIMILAR))];
-      if (!list.length) { view.close(); return; }
+      const rule = ruleBox.input.checked === true && ruleFor() ? ruleOf(item, category) : null;
+      if (!list.length && !rule) { view.close(); return; }
       save(view, {
-        items: list, reason: EDIT_REASON.MANUAL,
-        message: !together.length ? 'Операция сохранена'
+        items: list, reason: EDIT_REASON.MANUAL, rule,
+        message: !list.length ? '' : !together.length ? 'Операция сохранена'
           : type !== item.type ? `Тип «${typeLabel(type)}» у ${ofOperations(together.length + 1)}`
             : `Категория «${categoryLook(state().categories, category).text}» у ${ofOperations(together.length + 1)}`,
       });
@@ -656,5 +699,5 @@ export function createOperationEditor({ dialogs, editor, state, onApplied, onCat
 
   const cash = createCashForms({ dialogs, editor, state, save, pickCategory, categoryTag, newId, unlinkChanges });
 
-  return Object.freeze({ cash, openCard, bulkCategory, bulkComment, bulkType, exclude, tag, categoryTag, save, change, linkPair, pickCategory, pickPurchase });
+  return Object.freeze({ cash, openCard, bulkCategory, bulkComment, bulkType, exclude, tag, categoryTag, save, change, linkPair, pickCategory, pickPurchase, canRule, ruleOf, ruleRow });
 }

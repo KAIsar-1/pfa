@@ -809,36 +809,37 @@ export function createSheetsApi({
   }
 
   /**
-   * QUEUE-20 (W65): изменить или удалить строки Budgets. UpdatedAt в листе нет, поэтому сравниваются прежние значения.
-   * items: [{ budgetId, expected, next }] — значения всех столбцов; next: null очищает строку (пустые строки не читаются).
+   * QUEUE-20 (W65, W69): изменить или удалить строки Budgets или Rules. Чужую правку ловит сравнение прежних значений.
+   * items: [{ key, expected, next }] — значения всех столбцов; next: null очищает строку (пустые строки не читаются).
    * Строка, где уже next, не переписывается: повтор после сбоя продолжает с того же места.
    */
-  async function updateBudgetRows(items) {
-    const headers = SHEET_SCHEMAS.Budgets;
+  async function updateKeyedRows(sheetName, items) {
+    const headers = SHEET_SCHEMAS[sheetName];
+    const [keyColumn] = headers;
     if (!Array.isArray(items) || !items.length) throw new SheetsApiError('EMPTY_BATCH', 'Пакет изменений пуст.');
-    const prepared = items.map(({ budgetId, expected, next }) => {
-      if (typeof budgetId !== 'string' || !budgetId || !expected) throw new SheetsApiError('INVALID_KEY', 'Требуются BudgetID и прежние значения.');
-      const full = (values) => toRowValues('Budgets', { ...values, BudgetID: budgetId });
-      return { budgetId, expected: full(expected), next: next ? full(next) : null };
+    const prepared = items.map(({ key, expected, next }) => {
+      if (typeof key !== 'string' || !key || !expected) throw new SheetsApiError('INVALID_KEY', `Требуются ${keyColumn} и прежние значения.`);
+      const full = (values) => toRowValues(sheetName, { ...values, [keyColumn]: key });
+      return { key, expected: full(expected), next: next ? full(next) : null };
     });
-    if (new Set(prepared.map((item) => item.budgetId)).size !== prepared.length) throw new SheetsApiError('DUPLICATE_KEY', 'Лимит выбран дважды.');
-    const find = (sheet, budgetId) => {
-      const found = sheet.rows.filter(({ values }) => String(values.BudgetID ?? '') === budgetId);
-      if (found.length > 1) throw new SheetsApiError('DUPLICATE_KEY', 'BudgetID встречается в листе Budgets несколько раз.');
+    if (new Set(prepared.map((item) => item.key)).size !== prepared.length) throw new SheetsApiError('DUPLICATE_KEY', 'Строка выбрана дважды.');
+    const find = (sheet, key) => {
+      const found = sheet.rows.filter(({ values }) => String(values[keyColumn] ?? '').trim() === key);
+      if (found.length > 1) throw new SheetsApiError('DUPLICATE_KEY', `${keyColumn} встречается в листе ${sheetName} несколько раз.`);
       return found[0] ?? null;
     };
-    const isDone = (row, next) => (next ? Boolean(row) && rowsEqual('Budgets', row.rawValues, next) : !row);
+    const isDone = (row, next) => (next ? Boolean(row) && rowsEqual(sheetName, row.rawValues, next) : !row);
     return enqueue(async () => {
-      const before = await readSheet('Budgets');
+      const before = await readSheet(sheetName);
       const data = [];
-      for (const { budgetId, expected, next } of prepared) {
-        const row = find(before, budgetId);
+      for (const { key, expected, next } of prepared) {
+        const row = find(before, key);
         if (isDone(row, next)) continue;
-        if (!row || !rowsEqual('Budgets', row.rawValues, expected)) throw new SheetsApiError('VERSION_CONFLICT', 'Лимит изменился после открытия. Сохранение остановлено.');
-        // Столбца AccountID может ещё не быть: пустое значение в него не пишется.
+        if (!row || !rowsEqual(sheetName, row.rawValues, expected)) throw new SheetsApiError('VERSION_CONFLICT', 'Строка изменилась после открытия. Сохранение остановлено.');
+        // В Budgets столбца AccountID может ещё не быть: пустое значение в него не пишется.
         const values = next ?? headers.map(() => '');
         const width = before.headers.length < headers.length && values.at(-1) === '' ? headers.length - 1 : headers.length;
-        data.push({ range: `'Budgets'!A${row.rowNumber}:${columnName(width - 1)}${row.rowNumber}`, majorDimension: 'ROWS', values: [values.slice(0, width)] });
+        data.push({ range: `'${sheetName}'!A${row.rowNumber}:${columnName(width - 1)}${row.rowNumber}`, majorDimension: 'ROWS', values: [values.slice(0, width)] });
       }
       if (!data.length) return { ok: true, updatedRows: 0 };
       try {
@@ -847,13 +848,15 @@ export function createSheetsApi({
         if (!isUnknownWrite(error)) throw error;
       }
       let after;
-      try { after = await readSheet('Budgets'); } catch {
+      try { after = await readSheet(sheetName); } catch {
         throw new SheetsApiError('UPDATE_VERIFICATION_UNKNOWN', 'Изменения отправлены, но проверить их не удалось. Повторите действие.', { details: { writeOutcome: 'UNKNOWN' } });
       }
-      if (!prepared.every(({ budgetId, next }) => isDone(find(after, budgetId), next))) throw new SheetsApiError('POST_WRITE_CONFLICT', 'Контрольное чтение после записи выявило расхождение. Проверьте лист Budgets.');
+      if (!prepared.every(({ key, next }) => isDone(find(after, key), next))) throw new SheetsApiError('POST_WRITE_CONFLICT', `Контрольное чтение после записи выявило расхождение. Проверьте лист ${sheetName}.`);
       return { ok: true, updatedRows: data.length };
     });
   }
+  const updateBudgetRows = (items) => updateKeyedRows('Budgets', items);
+  const updateRuleRows = (items) => updateKeyedRows('Rules', items);
 
   // QUEUE-18 (W55): название и видимость счёта. В Accounts нет UpdatedAt, поэтому чужая правка видна по прежним
   // значениям: запись идёт, только если обе ячейки те же, что видел пользователь. Уже записанное — готово.
@@ -891,5 +894,5 @@ export function createSheetsApi({
     return result;
   }
 
-  return Object.freeze({ readSheet, updateAccountRow, ensureBudgetAccountColumn, updateBudgetRows, appendRowsBatch, updateRowOptimistic, updateTransactionsBatch, updateImportLogStatus, cancelImportLog, archiveImportTransactions, updateDuplicateDecision, inspectSpreadsheet, initializeSheets, schemas: SHEET_SCHEMAS, sheetOrder: SHEET_ORDER });
+  return Object.freeze({ readSheet, updateAccountRow, ensureBudgetAccountColumn, updateBudgetRows, updateRuleRows, appendRowsBatch, updateRowOptimistic, updateTransactionsBatch, updateImportLogStatus, cancelImportLog, archiveImportTransactions, updateDuplicateDecision, inspectSpreadsheet, initializeSheets, schemas: SHEET_SCHEMAS, sheetOrder: SHEET_ORDER });
 }

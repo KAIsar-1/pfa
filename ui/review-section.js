@@ -230,7 +230,7 @@ export function mountReviewSection({ root, documentRef = document, windowRef = d
 
   // ---- карточки ----
   const draftOf = (card) => {
-    if (!drafts.has(card.key)) drafts.set(card.key, { off: new Set(), category: '', other: '', open: false });
+    if (!drafts.has(card.key)) drafts.set(card.key, { off: new Set(), category: '', other: '', open: false, rule: false });
     return drafts.get(card.key);
   };
 
@@ -251,7 +251,7 @@ export function mountReviewSection({ root, documentRef = document, windowRef = d
     if (done) focusCard(Math.max(0, index));
     else if (draft && !drafts.has(card.key)) drafts.set(card.key, draft);
   }
-  const save = (card, changes, message) => answer(card, () => edit.save(null, { items: changes, reason: EDIT_REASON.REVIEW, message }));
+  const save = (card, changes, message, rule = null) => answer(card, () => edit.save(null, { items: changes, reason: EDIT_REASON.REVIEW, message, rule }));
 
   function cardNode(card) {
     const node = make('article', 'card review-card');
@@ -341,13 +341,16 @@ export function mountReviewSection({ root, documentRef = document, windowRef = d
     const isTransfer = card.kind === 'transfer';
     const out = first.signed < 0;
     const footer = make('div', 'actions');
+    const withRule = !isTransfer && edit.canRule(first);
+    const ruleBox = withRule ? edit.ruleRow(first, (checked) => { draft.rule = checked; }) : null;
+    if (ruleBox) ruleBox.input.checked = draft.rule;
     /** Снятая галочка меняет только кнопки: фокус остаётся на ней. */
     redraw.actions = () => {
       const chosen = card.ops.filter((item) => !draft.off.has(item.id));
       const count = card.ops.length > 1 ? `: ${chosen.length}` : '';
       const send = (type, message) => save(card, chosen.map((item) => edit.change(item, {
         ...(isTransfer ? typeChanges(item, type) : {}), ...(type !== 'Transfer' && draft.category ? { CategoryID: draft.category } : {}),
-      })), message);
+      })), message, withRule && draft.rule ? edit.ruleOf(first, draft.category) : null);
       const nodes = isTransfer ? [
         button('secondary', `Между своими счетами${count}`, () => send('Transfer', `Отмечено как перевод между своими счетами: ${operations(chosen.length)}`)),
         out ? button('primary', `Это расход${count}`, () => send('Expense', `Записано в расходы: ${operations(chosen.length)}`))
@@ -362,6 +365,7 @@ export function mountReviewSection({ root, documentRef = document, windowRef = d
       rows(card, redraw),
       isTransfer ? hint(out ? 'Оплата человеку или за услугу — это расход. Перевод между своими счетами расходом не считается.' : 'Деньги от другого человека — это доход. Перевод между своими счетами доходом не считается.') : null,
       categoryField(card, isTransfer ? `Категория, если это ${out ? 'расход' : 'доход'} (необязательно)` : 'Категория', redraw),
+      ruleBox?.label,
       footer,
     ];
   }

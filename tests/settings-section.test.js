@@ -1,0 +1,298 @@
+// QUEUE-20 (W70–W72): «Правила категорий», «Скачать данные», правило из карточки операции и из «Требуют проверки» —
+// через настоящую связку createSheetsLink и имитацию таблицы. Данные выдуманы, сети нет.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { crc32 } from 'node:zlib';
+import { createSheetsLink } from '../js/sheets-link.js';
+import { createSheetsApi, SHEET_SCHEMAS } from '../js/sheets-api.js';
+import { STARTER_CATEGORIES } from '../js/categories.js';
+import { toCsv, toXlsx } from '../js/export-file.js';
+import { mountOperationsSection } from '../ui/operations-section.js';
+import { mountReviewSection } from '../ui/review-section.js';
+import { mountSettingsSection } from '../ui/settings-section.js';
+import { FakeEl, fakeDocument, textOf, hasClass } from './fake-dom.js';
+import { SPREADSHEET_ID, createFakeSheets, readyGrids } from './fake-sheets.js';
+
+const T0 = '2026-12-01T09:00:00.000Z';
+const CARD = 'KZ00TEST4417';
+const rowOf = (sheet, values) => SHEET_SCHEMAS[sheet].map((key) => values[key] ?? '');
+const tx = (id, date, amount, o = {}) => rowOf('Transactions', {
+  TransactionID: id, Date: date, Time: '10:15:30', Bank: 'Kaspi', AccountID: CARD, Description: 'APTEKA 7', NormalizedDescription: 'apteka 7', Amount: Math.abs(amount), Currency: 'KZT',
+  Direction: amount < 0 ? 'Debit' : 'Credit', Type: amount < 0 ? 'Expense' : 'Income', Fingerprint: 'f', ImportID: 'IMP', Status: 'Confirmed', CreatedAt: T0, UpdatedAt: T0, ...o,
+});
+const HALYK = { Bank: 'Halyk', AccountID: 'KZ00TEST8025' };
+const ROWS = [
+  tx('n1', '2026-11-05', -125050, { CategoryID: 'food', Description: '=1+1; "Лавка"', Comment: 'на ужин' }), tx('d1', '2026-12-02', -30000),
+  tx('d2', '2026-12-03', 500000, { Description: 'Зарплата', CategoryID: 'salary', ...HALYK }), tx('t', '2026-12-06', -90000, { Type: 'Transfer', Description: 'Перевод' }), tx('x', '2026-12-06', -77000, { Status: 'Archived' }),
+];
+const rule = (RuleID, Pattern, CategoryID, o = {}) => rowOf('Rules', { RuleID, MatchType: 'Contains', Field: 'Description', Pattern, Direction: 'Debit', CategoryID, Priority: 10, IsActive: true, RequiresReview: false, UpdatedAt: T0, ...o });
+const all = (node, predicate, acc = []) => { for (const child of node.children) { if (predicate(child)) acc.push(child); all(child, predicate, acc); } return acc; };
+const byClass = (node, name) => all(node, (n) => hasClass(n, name));
+const settle = async () => { for (let i = 0; i < 400; i += 1) await new Promise((resolve) => setImmediate(resolve)); };
+const fire = (node, type) => { for (const fn of node.listeners[type] ?? []) fn(); };
+const plain = (text) => text.replace(/\s+/g, ' ');
+
+async function setup({ screen = 'settings', rules = [], rows = ROWS, accounts = [], fail = null } = {}) {
+  const grids = readyGrids();
+  grids.Transactions.push(...rows);
+  grids.Rules.push(...rules);
+  grids.Accounts.push(...accounts);
+  grids.Categories.push(...STARTER_CATEGORIES.map((row) => rowOf('Categories', row)));
+  grids.ImportLog.push(rowOf('ImportLog', { ImportID: 'IMP', ImportStatus: 'Completed', Filename: 'a.pdf' }));
+  const server = createFakeSheets({ titles: Object.keys(grids), grids });
+  const control = { fail };
+  const fetchImpl = (url, init) => control.fail?.(decodeURIComponent(String(url)), init) ?? server.fetchImpl(url, init);
+  const api = createSheetsApi({ spreadsheetId: SPREADSHEET_ID, getAccessToken: async () => 'tok', fetchImpl, sleep: async () => {} });
+  const link = createSheetsLink({ auth: { getAccessToken: () => 'tok' }, config: { SPREADSHEET_ID }, fetchImpl, createApi: () => api });
+  const root = new FakeEl('div');
+  const rulesRoot = new FakeEl('div');
+  const exportRoot = new FakeEl('div');
+  root.append(rulesRoot, exportRoot);
+  const files = [];
+  const common = { root, documentRef: fakeDocument(), windowRef: null, editor: link.editor, loadTransactions: link.loadTransactions };
+  const section = screen === 'review' ? mountReviewSection({ ...common, loadReview: link.loadReview })
+    : screen === 'operations' ? mountOperationsSection(common)
+      : mountSettingsSection({ ...common, rulesRoot, exportRoot, saveFile: (name, content, type) => files.push({ name, content, type }) });
+  await settle();
+  const dialog = () => all(root, (n) => n.tagName === 'dialog').at(-1) ?? null;
+  const button = (text, node = dialog() ?? root) => {
+    const found = all(node, (n) => n.tagName === 'button' && textOf(n).includes(text));
+    assert.ok(found.length, `нет кнопки «${text}»: ${textOf(node)}`);
+    return found.at(-1);
+  };
+  const saved = async () => {
+    await settle();
+    for (let i = 0; i < 500 && textOf(root).includes('Сохраняем'); i += 1) await new Promise((resolve) => setTimeout(resolve, 10));
+    await settle();
+  };
+  const sheet = async (name) => (await api.readSheet(name)).rows.map(({ values }) => values);
+  return {
+    server, control, root, rulesRoot, exportRoot, section, files, dialog, button, saved, sheet,
+    press: async (text, node) => { button(text, node).click(); await saved(); },
+    toast: () => plain(byClass(root, 'toast').map(textOf).join()),
+    input: (index = 0) => all(dialog(), (n) => n.tagName === 'input')[index],
+    choose: (node, value) => { node.value = value; fire(node, 'change'); },
+    rules: async () => (await sheet('Rules')).map((row) => [row.Pattern, row.Direction, row.CategoryID, row.IsActive]),
+  };
+}
+const check = (input, value = true) => { input.checked = value; fire(input, 'change'); };
+
+// ---------- правила ----------
+
+test('«Настройки»: пустой список, проверки формы, новое правило и «Отменить»; открытие ничего не пишет', async () => {
+  const ctx = await setup();
+  assert.match(textOf(ctx.rulesRoot), /Уже записанные операции не меняют\..*Правил пока нет\./);
+  ctx.button('+ Правило').click();
+  const submit = () => ctx.button('Сохранить').click();
+  submit();
+  assert.match(textOf(ctx.dialog()), /Введите текст из описания\./);
+  ctx.input().value = 'ab';
+  submit();
+  assert.match(textOf(ctx.dialog()), /хотя бы 3 буквы или цифры/);
+  ctx.input().value = '  APTEKA  ';
+  submit();
+  assert.match(textOf(ctx.dialog()), /Выберите категорию\./);
+  assert.equal(ctx.server.writes().length, 0);
+  byClass(ctx.dialog(), 'cat-field')[0].click();
+  ctx.button('Здоровье').click();
+  submit();
+  await ctx.saved();
+  assert.equal(ctx.dialog(), null);
+  assert.deepEqual(await ctx.rules(), [['APTEKA', 'Debit', 'health', true]]);
+  assert.match(plain(textOf(ctx.rulesRoot)), /APTEKA ?→ ?Здоровье/);
+  await ctx.press('Отменить');
+  assert.deepEqual(await ctx.rules(), []);
+  assert.match(textOf(ctx.rulesRoot), /Правил пока нет\./);
+});
+
+test('правило: выключить, изменить вид операций, повтор текста, удалить', async () => {
+  const ctx = await setup({ rules: [rule('r1', 'APTEKA', 'health'), rule('r2', 'MAGNUM', 'food', { MatchType: 'Exact' })] });
+  const box = () => all(byClass(ctx.root, 'rule-row')[0], (n) => n.tagName === 'input')[0];
+  check(box(), false);
+  await ctx.saved();
+  assert.match(ctx.toast(), /Правило выключено/);
+  assert.equal((await ctx.rules())[0][3], false);
+  assert.equal(box().checked, false);
+  assert.match(textOf(byClass(ctx.root, 'rule-row')[1]), /описание целиком/);
+
+  byClass(ctx.root, 'rule-open')[0].click();
+  ctx.input().value = 'magnum';
+  ctx.button('Сохранить').click();
+  assert.match(textOf(ctx.dialog()), /Правило с таким текстом уже есть\./);
+  ctx.choose(all(ctx.dialog(), (n) => n.tagName === 'select')[0], 'Income');
+  assert.match(textOf(byClass(ctx.dialog(), 'cat-field')[0]), /Выберите категорию/, 'у доходов свои категории');
+  byClass(ctx.dialog(), 'cat-field')[0].click();
+  ctx.button('Зарплата').click();
+  await ctx.press('Сохранить');
+  assert.deepEqual((await ctx.rules())[0], ['magnum', 'Credit', 'salary', false]);
+
+  byClass(ctx.root, 'rule-open')[1].click();
+  const writes = ctx.server.writes().length;
+  ctx.button('Сохранить').click();
+  assert.deepEqual([ctx.dialog(), ctx.server.writes().length], [null, writes], 'без изменений форма просто закрывается');
+  byClass(ctx.root, 'rule-open')[1].click();
+  await ctx.press('Удалить');
+  assert.match(ctx.toast(), /Правило удалено/);
+  assert.equal((await ctx.rules()).length, 1);
+});
+
+test('сбой записи: галочка возвращается, «Повторить» доводит то же действие', async () => {
+  const ctx = await setup({ rules: [rule('r1', 'APTEKA', 'health')] });
+  const box = () => all(byClass(ctx.root, 'rule-row')[0], (n) => n.tagName === 'input')[0];
+  ctx.control.fail = (url, init) => (init?.method === 'POST' && url.includes('/values:batchUpdate') ? Promise.resolve({ ok: false, status: 503, json: async () => ({}) }) : null);
+  check(box(), false);
+  await ctx.saved();
+  assert.equal(box().checked, true);
+  ctx.control.fail = null;
+  await ctx.press('Повторить');
+  assert.equal(box().checked, false);
+  assert.equal((await ctx.sheet('ChangeLog')).length, 1);
+});
+
+test('ошибка в листе Rules названа и не мешает скачать операции; «Повторить» читает заново', async () => {
+  const ctx = await setup({ rules: [rule('r1', 'APTEKA', 'health', { IsActive: 'может' })] });
+  assert.match(textOf(ctx.rulesRoot), /Не удалось загрузить.*Лист Rules, строка 2/);
+  assert.ok(all(ctx.rulesRoot, (n) => n.hidden === true && textOf(n).includes('+ Правило')).length, 'добавить правило нельзя, пока список не прочитан');
+  assert.match(textOf(ctx.exportRoot), /В файл попадут/);
+  ctx.server.state.sheets.find((entry) => entry.title === 'Rules').grid.pop();
+  await ctx.press('Повторить', ctx.rulesRoot);
+  assert.match(textOf(ctx.rulesRoot), /Правил пока нет\./);
+  ctx.section.destroy();
+  assert.equal(ctx.rulesRoot.children.length + ctx.exportRoot.children.length, 0);
+});
+
+// ---------- правило из операции ----------
+
+const labelWith = (node, text) => all(node, (n) => n.tagName === 'label' && textOf(n).includes(text))[0];
+const openCard = (ctx, text) => { all(ctx.root, (n) => hasClass(n, 'operation-item')).find((n) => textOf(n).includes(text)).find((n) => n.tagName === 'button').click(); };
+
+test('карточка операции: правило предлагается после выбора категории, пишется вместе с ней и вместе отменяется', async () => {
+  const ctx = await setup({ screen: 'operations' });
+  openCard(ctx, 'APTEKA');
+  const row = () => labelWith(ctx.dialog(), 'Создать правило');
+  assert.equal(row().hidden, true);
+  byClass(ctx.dialog(), 'cat-field').find((n) => textOf(n).includes('Без категории')).click();
+  ctx.button('Здоровье').click();
+  assert.equal(row().hidden, false);
+  check(row().find((n) => n.tagName === 'input'));
+  await ctx.press('Сохранить');
+  assert.match(ctx.toast(), /Операция сохранена\. Правило создано/);
+  assert.deepEqual(await ctx.rules(), [['APTEKA 7', 'Debit', 'health', true]]);
+  const category = async () => (await ctx.sheet('Transactions')).find((values) => values.TransactionID === 'd1').CategoryID ?? '';
+  assert.equal(await category(), 'health');
+  await ctx.press('Отменить');
+  assert.deepEqual([await ctx.rules(), await category()], [[], '']);
+});
+
+test('операция записана, а правило нет: об этом сказано, «Повторить» дописывает только правило', async () => {
+  const ctx = await setup({ screen: 'operations' });
+  openCard(ctx, 'APTEKA');
+  byClass(ctx.dialog(), 'cat-field').find((n) => textOf(n).includes('Без категории')).click();
+  ctx.button('Здоровье').click();
+  check(labelWith(ctx.dialog(), 'Создать правило').find((n) => n.tagName === 'input'));
+  ctx.control.fail = (url) => (url.includes("'Rules'!") ? Promise.resolve({ ok: false, status: 403, json: async () => ({}) }) : null);
+  await ctx.press('Сохранить');
+  assert.match(ctx.toast(), /Операция сохранена, но правило не создано/);
+  assert.equal(ctx.dialog(), null);
+  ctx.control.fail = null;
+  await ctx.press('Повторить');
+  assert.match(ctx.toast(), /Правило создано/);
+  assert.equal((await ctx.rules()).length, 1);
+});
+
+test('перевод: правило не предлагается', async () => {
+  const ctx = await setup({ screen: 'operations' });
+  openCard(ctx, 'Перевод');
+  assert.equal(labelWith(ctx.dialog(), 'Создать правило').hidden, true);
+});
+
+test('«Требуют проверки»: правило создаётся вместе с ответом', async () => {
+  const ctx = await setup({ screen: 'review' });
+  const card = () => all(ctx.root, (n) => hasClass(n, 'review-card')).find((n) => textOf(n).includes('APTEKA'));
+  check(labelWith(card(), 'Создать правило').find((n) => n.tagName === 'input'));
+  byClass(card(), 'cat-field')[0].click();
+  ctx.button('Здоровье').click();
+  assert.equal(labelWith(card(), 'Создать правило').find((n) => n.tagName === 'input').checked, true);
+  await ctx.press('Сохранить', card());
+  assert.match(ctx.toast(), /Категория «Здоровье» у 1 операции\. Правило создано/);
+  assert.deepEqual(await ctx.rules(), [['APTEKA 7', 'Debit', 'health', true]]);
+  assert.equal(labelWith(all(ctx.root, (n) => hasClass(n, 'review-card')).find((n) => textOf(n).includes('Перевод')), 'Создать правило'), undefined);
+});
+
+// ---------- файлы ----------
+
+test('«Скачать данные»: последний месяц, весь период, счёт; исключённых нет, CSV открывается в русском Excel', async () => {
+  const ctx = await setup();
+  const [period, format] = all(ctx.exportRoot, (n) => n.tagName === 'select');
+  assert.equal(period.value, '2026-12');
+  assert.match(plain(textOf(ctx.exportRoot)), /В файл попадут 3 операции: все счета\./);
+  ctx.choose(period, '');
+  assert.match(plain(textOf(ctx.exportRoot)), /В файл попадут 4 операции/);
+  ctx.button('Скачать файл').click();
+  const [{ name, content, type }] = ctx.files;
+  assert.deepEqual([name, type], ['pfa-all.csv', 'text/csv;charset=utf-8']);
+  const lines = content.split('\r\n');
+  assert.equal(lines[0], '﻿Дата;Время;Счёт;Описание;Тип;Категория;Сумма;Валюта;Комментарий');
+  assert.equal(lines[2], '03.12.2026;10:15;Halyk ·· 8025;Зарплата;Доход;Зарплата;5000,00;KZT;');
+  assert.equal(lines[4], `05.11.2026;10:15;Kaspi ·· 4417;"'=1+1; ""Лавка""";Расход;Продукты;-1250,50;KZT;на ужин`);
+  assert.equal(lines.length, 6);
+
+  ctx.button('Все счета', ctx.exportRoot).click();
+  check(labelWith(ctx.dialog(), 'Halyk').find((n) => n.tagName === 'input'));
+  ctx.button('Готово').click();
+  assert.match(plain(textOf(ctx.exportRoot)), /В файл попадёт 1 операция: Halyk ·· 8025\./);
+  ctx.choose(period, '2026-11');
+  assert.equal(ctx.button('Скачать файл').disabled, true);
+  ctx.choose(period, '2026-12');
+  ctx.choose(format, 'xlsx');
+  ctx.button('Скачать файл').click();
+  assert.equal(ctx.files[1].name, 'pfa-2026-12.xlsx');
+  assert.equal(ctx.server.writes().length, 0);
+});
+
+test('скрытый счёт в файле не назван и в фильтре его нет, а его операции остаются', async () => {
+  const ctx = await setup({ accounts: [rowOf('Accounts', { AccountID: HALYK.AccountID, Bank: 'Halyk', AccountName: 'Тайный', Currency: 'KZT', IsActive: false })] });
+  assert.equal(byClass(ctx.exportRoot, 'account-filter')[0].hidden, true);
+  ctx.button('Скачать файл').click();
+  assert.match(ctx.files[0].content, /Скрытый счёт;Зарплата/);
+  assert.doesNotMatch(ctx.files[0].content, /Тайный|8025/);
+});
+
+/** Разобрать архив без сжатия и сверить контрольные суммы. */
+function unzip(bytes) {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.length);
+  const end = bytes.length - 22;
+  assert.equal(view.getUint32(end, true), 0x06054b50);
+  const files = {};
+  let at = view.getUint32(end + 16, true);
+  for (let i = 0; i < view.getUint16(end + 10, true); i += 1) {
+    assert.equal(view.getUint32(at, true), 0x02014b50);
+    const [crc, size, length, local] = [view.getUint32(at + 16, true), view.getUint32(at + 24, true), view.getUint16(at + 28, true), view.getUint32(at + 42, true)];
+    assert.equal(view.getUint32(local, true), 0x04034b50);
+    const start = local + 30 + length;
+    const data = bytes.subarray(start, start + size);
+    assert.equal(crc32(data), crc);
+    files[new TextDecoder().decode(bytes.subarray(at + 46, at + 46 + length))] = new TextDecoder().decode(data);
+    at += 46 + length;
+  }
+  return files;
+}
+
+test('Excel: архив цел, суммы и даты — числа, опасные знаки не ломают файл', () => {
+  const columns = [{ title: 'Дата', kind: 'date' }, { title: 'Описание', kind: 'text' }, { title: 'Сумма', kind: 'money' }];
+  const files = unzip(toXlsx({ columns, rows: [['2026-12-31', 'A & <B> "C"\u0001 \uD83D 🙂', -5], ['', '=1+1', null], ['2026-01-01', '', 100000000000001]] }));
+  assert.deepEqual(Object.keys(files), ['[Content_Types].xml', '_rels/.rels', 'xl/workbook.xml', 'xl/_rels/workbook.xml.rels', 'xl/styles.xml', 'xl/worksheets/sheet1.xml']);
+  const sheet = files['xl/worksheets/sheet1.xml'];
+  assert.match(sheet, /<c r="A2" s="2"><v>46387<\/v><\/c>/);
+  assert.match(sheet, /A &amp; &lt;B&gt; &quot;C&quot; � 🙂</);
+  assert.match(sheet, /<c r="C2" s="3"><v>-0\.05<\/v><\/c>/);
+  assert.match(sheet, /<row r="3"><c r="B3" t="inlineStr"><is><t xml:space="preserve">=1\+1<\/t>/, 'строка, а не формула');
+  assert.match(sheet, /<v>1000000000000\.01<\/v>/);
+  assert.match(sheet, /<autoFilter ref="A1:C4"\/>/);
+});
+
+test('CSV: формулы обезврежены, кавычки и переводы строк на месте', () => {
+  const columns = [{ title: 'a', kind: 'text' }];
+  const csv = toCsv({ columns, rows: [['+7 700'], ['-1'], [' @x'], ['две\nстроки'], ['обычный - текст'], ['\tx']] });
+  assert.equal(csv, '﻿a\r\n\'+7 700\r\n\'-1\r\n\' @x\r\n"две\nстроки"\r\nобычный - текст\r\n\'\tx\r\n');
+});
