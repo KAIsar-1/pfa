@@ -144,3 +144,50 @@ test('Выбор банка по тексту PDF и предпросмотр Fr
   assert.equal(preview.drafts[0].tx.bank, 'Freedom');
   assert.equal(preview.report.canAutoComplete, true);
 });
+
+test('Freedom: строки описания над датой относятся к своей операции, сумма может стоять строкой ниже', () => {
+  // Как в настоящей выписке: всё в строке центрировано по вертикали, строки описания через 13 pt,
+  // между операциями зазор больше. Сумма второй операции на 5 pt ниже строки с датой.
+  const pages = [
+    { pageNumber: 1, items: cover([]) },
+    { pageNumber: 2, items: [
+      ...header(),
+      ...tx('01.10.2026', '-10.00 ₸', 'KZT', 'Покупка', 'MAGAZIN ODIN', 674),
+      item('Назначение:Выплата вклада по', 410, 641),
+      item('02.10.2026', 20, 628), item('KZT', 240, 628), item('Другое', 310, 628), item('Договору № ТЕСТ', 410, 628),
+      item('+20.00 ₸', 125, 623),
+      item('от 01.01.2026', 410, 615),
+      item('Сумма в', 310, 595), item('03.10.2026', 20, 589), item('-5.00 ₸', 125, 589), item('KZT', 240, 589), item('MAGAZIN DVA', 410, 589),
+      item('обработке', 310, 583),
+    ] },
+  ];
+  const out = parseFreedomPages(pages);
+  assert.equal(out.warnings.length, 0);
+  assert.deepEqual(out.transactions.map((t) => [t.SourceOperationType, t.Description, t.AmountMinor]), [
+    ['Покупка', 'MAGAZIN ODIN', 1000],
+    ['Другое', 'Назначение:Выплата вклада по Договору № ТЕСТ от 01.01.2026', 2000],
+  ]);
+  assert.equal(out.pendingRows.length, 1);
+  assert.equal(out.pendingRows[0].Description, 'MAGAZIN DVA');
+});
+
+test('Freedom: итоги шапки без знака и нулевые типы без строк сверяются', () => {
+  const pages = [
+    { pageNumber: 1, items: cover(['Перевод -300.00₸', 'Платеж по кредиту 0.00₸', 'Овердрафт 0.00₸', 'Сумма в обработке 17.00₸']) },
+    rowsPage([
+      ['15.10.2026', '-300.00 ₸', 'KZT', 'Перевод', 'Перевод с карты на карту'],
+      ['24.10.2026', '-17.00 ₸', 'KZT', 'Сумма в обработке', 'MAGAZIN TEST'],
+    ]),
+  ];
+  const out = parseFreedomStatement(pages);
+  assert.deepEqual(out.summaryMismatches, []);
+});
+
+test('Freedom: платёж, снятие наличных и операции по вкладу', () => {
+  const c = (SourceOperationType, Direction, Description) => classifyFreedomOperation({ SourceOperationType, Direction, Description });
+  assert.equal(c('Платеж', 'Debit', 'POS 00000000 Оплата'), 'Expense');
+  assert.equal(c('Снятие', 'Debit', 'ATM ASTANA'), 'Transfer');
+  assert.equal(c('Другое', 'Credit', 'Назначение:Выплата вклада по Договору'), 'Transfer');
+  assert.equal(c('Другое', 'Debit', 'Назначение:Прием вклада по договору'), 'Transfer');
+  assert.equal(c('Другое', 'Credit', 'Исполнение платежного документа'), 'Income');
+});

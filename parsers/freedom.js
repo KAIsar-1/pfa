@@ -5,7 +5,7 @@ const ALIASES = {
   type: ['Операция'], description: ['Детали', 'Описание'],
 };
 const DATE_RE = /^\d{2}\.\d{2}\.\d{4}$/;
-const MONEY_RE = /^([+-])\s*([\d,]+(?:\.\d{1,2})?)\s*(?:₸|KZT)?$/i;
+const MONEY_RE = /^([+-])\s*([\d,]+(?:\.\d{1,2})?)\s*(?:₸|KZT|\$|USD|€|EUR|₽|RUB)?$/i;
 const round2 = (n) => Math.round((n + Number.EPSILON) * 100) / 100;
 
 function parseDate(s) {
@@ -22,10 +22,15 @@ function parseMoney(s) {
   return { amount: value.toFixed(2), amountMinor: Math.round(value * 100), direction: m[1] === '-' ? 'Debit' : 'Credit' };
 }
 function moneyFromSummary(s) {
-  const m = String(s).replace(/\s/g, '').match(/^([+-])([\d,]+(?:\.\d{1,2})?)₸?$/);
+  const m = String(s).replace(/\s/g, '').match(/^([+-]?)([\d,]+(?:\.\d{1,2})?)₸?$/);
   if (!m) return null;
   const n = Math.round(Number(m[2].replace(/,/g, '')) * 100) * (m[1] === '-' ? -1 : 1);
   return Number.isSafeInteger(n) ? n : null;
+}
+function nearest(anchors, line) {
+  let best = null;
+  for (const a of anchors) if (!best || Math.abs(a.line.y - line.y) < Math.abs(best.line.y - line.y)) best = a;
+  return best;
 }
 function clean(s) { return String(s ?? '').replace(/\s+/g, ' ').trim(); }
 
@@ -63,11 +68,18 @@ export function extractFreedomStatementInfo(pages, { layout } = {}) {
   return info;
 }
 
-/** Parses the positioned text layer of Freedom Bank's Super Card PDF. */
+/**
+ * Parses the positioned text layer of Freedom Bank's Super Card PDF.
+ *
+ * In this PDF every cell of a row is centred vertically: a long description, a two-line
+ * operation label («Сумма в / обработке») and sometimes the amount sit on lines above and
+ * below the line with the date. Each such line is therefore given to the date line nearest
+ * to it on the same page, not to the row printed before it.
+ */
 export function parseFreedomPages(pages, { layout } = {}) {
   if (!Array.isArray(pages) || pages.length === 0) throw new Error('PDF не содержит страниц.');
   let columns = null;
-  const tableLines = [];
+  const pageBlocks = [];
   for (const page of pages) {
     const lines = groupTextItems(page.items, layout);
     const header = detectHeader(lines, ALIASES);
@@ -80,67 +92,74 @@ export function parseFreedomPages(pages, { layout } = {}) {
       start = header + 1;
     } else if (columns) start = 0;
     else continue;
-    for (let i = start; i < lines.length; i++) tableLines.push({ page: page.pageNumber, line: lines[i] });
+    pageBlocks.push({ page: page.pageNumber, columns, lines: lines.slice(start) });
   }
   if (!columns) throw new Error('Не найден заголовок таблицы Freedom Bank. Формат PDF не подтверждён.');
 
   const rows = [], pendingRows = [], warnings = [];
-  let current = null;
-  let pendingHint = false;
-  let orphanContinuation = '';
-  const flush = () => { if (current) rows.push(current); current = null; };
-  // Freedom's 'Детали' header is centered farther right than the actual body text.
-  // Body descriptions begin roughly 60 pt after the 'Операция' column.
-  const continuationX = columns.type + 45;
-  for (const { page, line } of tableLines) {
-    const cells = line.cells;
-    if (!cells.length) continue;
-    const dateCell = cells.find(c => DATE_RE.test(c.text) && Math.abs(c.x - columns.date) <= 30);
-    if (dateCell) {
-      flush();
-      const at = (key, tolerance = 35) => cells.find(c => Math.abs(c.x - columns[key]) <= tolerance);
-      const amountCell = at('amount', 50), typeCell = at('type');
-      const currencyCell = cells.find(c => /^KZT$/i.test(c.text));
-      const descriptionCells = cells.filter(c => c.x >= continuationX);
+  const FOOTER_RE = /^(Подлинность справки|https?:\/\/|По курсу, установленному Банком)/i;
+  const MAX_DISTANCE = 60;
+  for (const { page, columns: cols, lines } of pageBlocks) {
+    // Freedom's 'Детали' header is centered farther right than the actual body text.
+    const continuationX = cols.type + 45;
+    const isDateCell = (c) => DATE_RE.test(c.text) && Math.abs(c.x - cols.date) <= 30;
+    // Lines of one row are at most ~13 pt apart; rows are separated by a wider gap (≥ 19 pt).
+    // Group the page into such blocks; each block normally holds exactly one date line.
+    const ROW_GAP = 16;
+    const body = lines.filter((line) => line.cells.length && !FOOTER_RE.test(line.text));
+    const blocks = [];
+    for (const line of body) {
+      const last = blocks.at(-1);
+      if (last && last.at(-1).y - line.y <= ROW_GAP) last.push(line);
+      else blocks.push([line]);
+    }
+    const anchors = [];
+    const loose = [];
+    for (const block of blocks) {
+      const own = block.filter((line) => line.cells.some(isDateCell)).map((line) => ({ line, parts: [line] }));
+      anchors.push(...own);
+      for (const line of block) {
+        if (line.cells.some(isDateCell)) continue;
+        if (own.length) nearest(own, line).parts.push(line);
+        else loose.push(line);
+      }
+    }
+    if (!anchors.length) continue;
+    for (const line of loose) {
+      const a = nearest(anchors, line);
+      if (Math.abs(a.line.y - line.y) <= MAX_DISTANCE) a.parts.push(line);
+    }
+    for (const { line, parts } of anchors) {
+      parts.sort((p, q) => q.y - p.y);
+      const cells = parts.flatMap((p) => p.cells);
+      const dateCell = line.cells.find(isDateCell);
+      const moneyCells = cells.filter((c) => c.x < cols.type - 5 && c.x > dateCell.x + 20 && parseMoney(c.text));
+      const typeText = clean(cells.filter((c) => Math.abs(c.x - cols.type) <= 35 && c.x < continuationX).map((c) => c.text).join(' '));
+      const currencyCell = cells.find((c) => /^[A-Z]{3}$/.test(c.text) && c.x < cols.type);
+      const description = clean(cells.filter((c) => c.x >= continuationX).map((c) => c.text).join(' '));
+      const sourceText = clean(parts.map((p) => p.text).join(' '));
       const date = parseDate(dateCell.text);
-      const amount = amountCell && parseMoney(amountCell.text);
-      const sourceType = typeCell?.text || (pendingHint ? 'Сумма в обработке' : null);
-      pendingHint = false;
+      const amount = moneyCells.length === 1 ? parseMoney(moneyCells[0].text) : null;
       const currency = currencyCell?.text;
-      const description = clean(`${orphanContinuation} ${descriptionCells.map(c => c.text).join(' ')}`);
-      orphanContinuation = '';
-      if (!date || !amount || !sourceType || !currency) {
-        warnings.push({ page, code: 'UNPARSED_TRANSACTION_LINE', sourceText: line.text });
+      if (!date || !amount || !typeText || !currency) {
+        warnings.push({ page, code: 'UNPARSED_TRANSACTION_LINE', sourceText });
         continue;
       }
       if (currency !== 'KZT') {
-        warnings.push({ page, code: 'UNSUPPORTED_CURRENCY', sourceText: line.text });
+        warnings.push({ page, code: 'UNSUPPORTED_CURRENCY', currency, sourceText });
         continue;
       }
       const row = {
         SourceRowNumber: null, SourcePage: page, Date: date, Amount: amount.amount,
         AmountMinor: amount.amountMinor, Currency: currency, Direction: amount.direction,
-        SourceOperationType: clean(sourceType), Description: description,
-        SourceTransactionID: '', SourceText: line.text, SourceContinuationText: '',
+        SourceOperationType: typeText, Description: description,
+        SourceTransactionID: '', SourceText: sourceText,
+        SourceContinuationText: clean(parts.filter((p) => p !== line).map((p) => p.text).join(' ')),
       };
-      if (row.SourceOperationType === 'Сумма в обработке') pendingRows.push(row);
-      else current = row;
-    } else if (/^Сумма в$/i.test(line.text)) {
-      pendingHint = true;
-    } else if (cells.some(c => c.x >= continuationX)) {
-      const continuation = clean(cells.filter(c => c.x >= continuationX).map(c => c.text).join(' '));
-      if (continuation && !/^(Подлинность справки|https?:\/\/|По курсу, установленному Банком)/i.test(continuation)) {
-        if (current) {
-          current.Description = clean(`${current.Description} ${continuation}`);
-          current.SourceText = clean(`${current.SourceText} ${continuation}`);
-          current.SourceContinuationText = clean(`${current.SourceContinuationText} ${continuation}`);
-        } else {
-          orphanContinuation = clean(`${orphanContinuation} ${continuation}`);
-        }
-      }
+      if (/^Сумма в обработке$/i.test(typeText)) pendingRows.push(row);
+      else rows.push(row);
     }
   }
-  flush();
   rows.forEach((r, i) => { r.SourceRowNumber = i + 1; });
   pendingRows.forEach((r, i) => { r.SourceRowNumber = i + 1; });
   if (!rows.length) throw new Error('Заголовок найден, но завершённые операции не распознаны.');

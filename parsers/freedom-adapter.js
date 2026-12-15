@@ -16,6 +16,14 @@ export function classifyFreedomOperation(row) {
     if (/между своими счетами|перевод вклада/.test(details)) return 'Transfer';
     return 'Income';
   }
+  if (label === 'Платеж') return row.Direction === 'Debit' ? 'Expense' : null;
+  // Как у Kaspi: снятие наличных — перевод с карты в кошелёк, не расход.
+  if (label === 'Снятие') return row.Direction === 'Debit' ? 'Transfer' : null;
+  if (label === 'Другое') {
+    // Вклад: положить или снять деньги со своего вклада — перевод между своими счетами.
+    if (/вклад/.test(details)) return 'Transfer';
+    return row.Direction === 'Credit' ? 'Income' : 'Expense';
+  }
   if (label === 'Перевод') {
     if (/брокерск|брокерского счета|пополнения брокерского/.test(details)) return 'Investment';
     return 'Transfer';
@@ -47,16 +55,21 @@ export function parseFreedomStatement(pages) {
   // Итоги шапки по типам операций — единственная сверка, которую даёт эта выписка.
   // «Сумма в обработке» сверяется с отложенными строками; тип, который есть в таблице,
   // но не указан в шапке, тоже считается расхождением.
-  const pendingMinor = result.pendingRows.reduce((s, r) => s + (r.Direction === 'Debit' ? -r.AmountMinor : r.AmountMinor), 0);
+  // «Сумма в обработке» в шапке печатается без знака: сверяем по модулю и только если она там есть.
+  const pendingAbs = result.pendingRows.reduce((s, r) => s + r.AmountMinor, 0);
   const actualByOperation = { ...result.totalsByOperation };
-  if (result.pendingRows.length) actualByOperation['Сумма в обработке'] = pendingMinor;
+  const expectedByOperation = { ...info.summaryByOperation };
+  if ('Сумма в обработке' in expectedByOperation) {
+    expectedByOperation['Сумма в обработке'] = Math.abs(expectedByOperation['Сумма в обработке']);
+    actualByOperation['Сумма в обработке'] = pendingAbs;
+  }
   const summaryMissing = Object.keys(info.summaryByOperation).length === 0;
   const summaryMismatches = [];
   if (!summaryMissing) {
-    const labels = new Set([...Object.keys(info.summaryByOperation), ...Object.keys(actualByOperation)]);
+    const labels = new Set([...Object.keys(expectedByOperation), ...Object.keys(actualByOperation)]);
     for (const label of labels) {
-      const expectedMinor = info.summaryByOperation[label] ?? null;
-      const actualMinor = actualByOperation[label] ?? null;
+      const expectedMinor = expectedByOperation[label] ?? null;
+      const actualMinor = actualByOperation[label] ?? (expectedMinor === 0 ? 0 : null);
       if (expectedMinor !== actualMinor) summaryMismatches.push({ operation: label, expectedMinor, actualMinor });
     }
   }
