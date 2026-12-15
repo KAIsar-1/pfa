@@ -882,7 +882,7 @@ test('M2: расхождение остатка блокирует подтве�
   });
   await chooseSyntheticFile(root);
   assert.equal(findButton(root, 'Записать в таблицу').disabled, true);
-  assert.doesNotMatch(root.textContentDeep, /Freedom/);
+  assert.doesNotMatch(root.textContentDeep, /Freedom Bank/);
   assert.match(root.textContentDeep, /Расчётный остаток не совпадает/);
   api.destroy();
 });
@@ -923,7 +923,7 @@ test('до выбора файла — место для PDF и шаг «Фай�
   const api = mountImportSection({ root, documentRef });
   const [picker] = byClassName(root, 'import-picker');
   assert.ok(picker.className.includes('drop'));
-  assert.match(picker.textContentDeep, /Перетащите PDF сюда.*Kaspi Gold: текстовый PDF, не скан\..*Выбрать PDF/);
+  assert.match(picker.textContentDeep, /Перетащите PDF сюда.*Kaspi Gold и Freedom Super Card: текстовый PDF, не скан\..*Выбрать PDF/);
   assert.equal(byClassName(root, 'import-write')[0].hidden, true);
   assert.deepEqual(byTag(root, 'li').map(li => [li.textContentDeep, li.getAttribute('aria-current')]), [['1Файл', 'step'], ['2Проверка', 'false'], ['3Запись', 'false']]);
   api.destroy();

@@ -250,7 +250,7 @@ export function mountImportSection({
   const dropTitle = add(picker, makeElement(documentRef, 'b', 'drop-title', 'Перетащите PDF сюда'));
   const dropHint = add(
     picker,
-    makeElement(documentRef, 'span', 'muted', 'Счёт и период определятся сами. Сейчас поддерживается Kaspi Gold: текстовый PDF, не скан.')
+    makeElement(documentRef, 'span', 'muted', 'Банк, счёт и период определятся сами. Поддерживаются Kaspi Gold и Freedom Super Card: текстовый PDF, не скан.')
   );
 
   const fileMeta = add(
@@ -652,6 +652,7 @@ export function mountImportSection({
 
     // Итог проверки: одно уведомление
 
+    const checks0 = Array.isArray(report.checks) ? report.checks : [];
     const ready = report.canAutoComplete === true &&
       rejected.length === 0 &&
       !totals.balanceMismatch;
@@ -678,7 +679,11 @@ export function mountImportSection({
           'p',
           '',
           'Распознано ' + drafts.length +
-            ' операций, нераспознанных строк нет. Сверка с итогами выписки совпала. Пока ничего не записано в Google Таблицу.'
+            ' операций, нераспознанных строк нет. ' +
+            (checks0.some((c) => c && c.code === 'RECONCILIATION_INCOMPLETE')
+              ? 'Итоги по типам операций совпали с шапкой выписки. Остаток не сверялся: в выписке нет начального остатка. '
+              : 'Сверка с итогами выписки совпала. ') +
+            'Пока ничего не записано в Google Таблицу.'
         )
       );
     } else {

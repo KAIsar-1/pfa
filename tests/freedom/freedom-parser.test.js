@@ -1,0 +1,146 @@
+// Парсер Freedom Bank (Super Card). Все данные выдуманные: счёт, суммы, даты и описания.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { parseFreedomPages, extractFreedomStatementInfo } from '../../parsers/freedom.js';
+import { parseFreedomStatement, classifyFreedomOperation } from '../../parsers/freedom-adapter.js';
+import { normalizeTransaction } from '../../js/normalizer.js';
+import { validateImport } from '../../js/validator.js';
+import { buildPreview, detectBank } from '../../ui/import-page.js';
+
+const FAKE_ACCOUNT = 'KZ00FAKE000000000777';
+const item = (str, x, y, width = str.length * 5) => ({ str, width, height: 8, transform: [1, 0, 0, 1, x, y] });
+const header = (y = 700) => [
+  item('Дата', 20, y), item('Сумма', 125, y), item('Валюта', 240, y),
+  item('Операция', 310, y), item('Детали', 410, y),
+];
+const tx = (date, amount, currency, type, description, y) => [
+  item(date, 20, y), item(amount, 125, y), item(currency, 240, y),
+  item(type, 310, y), item(description, 410, y),
+];
+const cover = (summary) => [
+  item('Выписка по карте Super Card', 20, 800),
+  item('за период с 01.09.2026 по 25.10.2026', 20, 780),
+  item(`${FAKE_ACCOUNT} KZT 1,000.00 ₸`, 20, 740),
+  ...summary.map((line, i) => item(line, 300, 600 - i * 20)),
+];
+const rowsPage = (rows) => ({ pageNumber: 2, items: [...header(), ...rows.flatMap((r, i) => tx(...r, 680 - i * 20))] });
+
+test('Freedom: шапка — период, тенговый счёт и конечный остаток', () => {
+  const info = extractFreedomStatementInfo([{ pageNumber: 1, items: cover(['Перевод -300.00₸', 'Покупка -50.50₸']) }]);
+  assert.equal(info.periodStart, '2026-09-01');
+  assert.equal(info.periodEnd, '2026-10-25');
+  assert.equal(info.accountNumber, FAKE_ACCOUNT);
+  assert.equal(info.closingBalance, '1000.00');
+  assert.deepEqual(info.summaryByOperation, { 'Перевод': -30000, 'Покупка': -5050 });
+});
+
+test('Freedom: строки, перенос описания и операции в обработке', () => {
+  const pages = [
+    { pageNumber: 1, items: cover([]) },
+    { pageNumber: 2, items: [
+      ...header(),
+      ...tx('15.10.2026', '-300.00 ₸', 'KZT', 'Перевод', 'Перевод с карты на карту.', 680),
+      item('Комиссия: 0 тг.', 410, 668),
+      ...tx('15.10.2026', '+700.00 ₸', 'KZT', 'Пополнение', 'Перевод с карты на карту', 640),
+      ...tx('24.10.2026', '-17.00 ₸', 'KZT', 'Сумма в обработке', 'MAGAZIN TEST', 620),
+    ] },
+    { pageNumber: 3, items: [...header(), ...tx('07.10.2026', '+48.00 ₸', 'KZT', 'Покупка', 'Возврат. Отмена покупки', 680)] },
+  ];
+  const out = parseFreedomPages(pages);
+  assert.equal(out.transactions.length, 3);
+  assert.equal(out.pendingRows.length, 1);
+  assert.equal(out.transactions[0].Description, 'Перевод с карты на карту. Комиссия: 0 тг.');
+  assert.equal(out.transactions[0].AmountMinor, 30000);
+  assert.equal(out.transactions[1].Direction, 'Credit');
+  assert.equal(out.transactions[2].SourcePage, 3);
+});
+
+test('Freedom: типы операций определяются осторожно', () => {
+  const c = (SourceOperationType, Direction, Description) => classifyFreedomOperation({ SourceOperationType, Direction, Description });
+  assert.equal(c('Покупка', 'Debit', 'MAGAZIN'), 'Expense');
+  assert.equal(c('Покупка', 'Credit', 'Возврат. Отмена покупки'), 'Refund');
+  assert.equal(c('Пополнение', 'Credit', 'Зарплата'), 'Income');
+  assert.equal(c('Пополнение', 'Credit', 'Между своими счетами'), 'Transfer');
+  assert.equal(c('Перевод', 'Debit', 'Перевод с карты на карту'), 'Transfer');
+  assert.equal(c('Перевод', 'Debit', 'для пополнения брокерского счета'), 'Investment');
+  assert.equal(c('Неизвестно', 'Debit', 'test'), null);
+});
+
+test('Freedom: итоги шапки совпали — можно записать, остаток помечен как не сверенный', () => {
+  const pages = [
+    { pageNumber: 1, items: cover(['Перевод -300.00₸', 'Покупка +48.00₸', 'Сумма в обработке -17.00₸']) },
+    rowsPage([
+      ['15.10.2026', '-300.00 ₸', 'KZT', 'Перевод', 'Перевод с карты на карту'],
+      ['07.10.2026', '+48.00 ₸', 'KZT', 'Покупка', 'Возврат. Отмена покупки'],
+      ['24.10.2026', '-17.00 ₸', 'KZT', 'Сумма в обработке', 'MAGAZIN TEST'],
+    ]),
+  ];
+  const out = parseFreedomStatement(pages);
+  assert.equal(out.summaryMismatches.length, 0);
+  const normalized = out.parsed.map(normalizeTransaction);
+  assert.deepEqual(normalized.map((t) => [t.bank, t.accountId, t.type]), [['Freedom', FAKE_ACCOUNT, 'Transfer'], ['Freedom', FAKE_ACCOUNT, 'Refund']]);
+  const report = validateImport(normalized, out.expected);
+  assert.equal(report.canAutoComplete, true);
+  assert.ok(report.checks.some((c) => c.code === 'RECONCILIATION_INCOMPLETE' && c.severity === 'warning'));
+});
+
+test('Freedom: итог по типу не совпал или тип не указан в шапке — запись заблокирована', () => {
+  const pages = [
+    { pageNumber: 1, items: cover(['Перевод -300.00₸', 'Покупка -99.00₸']) },
+    rowsPage([
+      ['15.10.2026', '-300.00 ₸', 'KZT', 'Перевод', 'Перевод с карты на карту'],
+      ['07.10.2026', '-50.00 ₸', 'KZT', 'Покупка', 'MAGAZIN'],
+      ['08.10.2026', '+10.00 ₸', 'KZT', 'Пополнение', 'Зарплата'],
+    ]),
+  ];
+  const out = parseFreedomStatement(pages);
+  assert.deepEqual(out.summaryMismatches.map((m) => m.operation).sort(), ['Покупка', 'Пополнение']);
+  const report = validateImport(out.parsed.map(normalizeTransaction), out.expected);
+  assert.equal(report.canAutoComplete, false);
+  assert.ok(report.checks.some((c) => c.code === 'SOURCE_SUMMARY_MISMATCH' && c.severity === 'error'));
+});
+
+test('Freedom: без итогов в шапке сверить нечем — запись заблокирована', () => {
+  const pages = [
+    { pageNumber: 1, items: cover([]) },
+    rowsPage([['15.10.2026', '-300.00 ₸', 'KZT', 'Перевод', 'Перевод с карты на карту']]),
+  ];
+  const out = parseFreedomStatement(pages);
+  const report = validateImport(out.parsed.map(normalizeTransaction), out.expected);
+  assert.equal(report.canAutoComplete, false);
+  assert.ok(report.checks.some((c) => c.code === 'SOURCE_SUMMARY_MISSING'));
+});
+
+test('Freedom: строка в другой валюте не импортируется молча', () => {
+  const pages = [
+    { pageNumber: 1, items: cover(['Перевод -300.00₸']) },
+    rowsPage([
+      ['15.10.2026', '-300.00 ₸', 'KZT', 'Перевод', 'Перевод с карты на карту'],
+      ['16.10.2026', '-5.00', 'USD', 'Покупка', 'SHOP'],
+    ]),
+  ];
+  const out = parseFreedomStatement(pages);
+  assert.equal(out.parsed.length, 1, 'строка не в тенге не попала в операции');
+  assert.ok(out.warnings.some((w) => ['UNSUPPORTED_CURRENCY', 'UNPARSED_TRANSACTION_LINE'].includes(w.code)));
+  const report = validateImport(out.parsed.map(normalizeTransaction), out.expected);
+  assert.equal(report.canAutoComplete, false);
+  assert.ok(report.checks.some((c) => c.code === 'UNRECOGNIZED_ROWS'));
+});
+
+test('Freedom: без шапки импорт останавливается', () => {
+  assert.throws(() => parseFreedomStatement([rowsPage([['15.10.2026', '-300.00 ₸', 'KZT', 'Перевод', 'X']])]), /шапки выписки Freedom/);
+});
+
+test('Выбор банка по тексту PDF и предпросмотр Freedom', async () => {
+  const freedom = [
+    { pageNumber: 1, items: cover(['Перевод -300.00₸']) },
+    rowsPage([['15.10.2026', '-300.00 ₸', 'KZT', 'Перевод', 'Перевод с карты на карту']]),
+  ];
+  assert.equal(detectBank(freedom), 'Freedom');
+  assert.equal(detectBank([{ pageNumber: 1, items: [item('Выписка по Kaspi Gold', 20, 800)] }]), 'Kaspi');
+  assert.equal(detectBank([{ pageNumber: 1, items: [item('Что-то другое', 20, 800)] }]), 'Kaspi');
+  const preview = await buildPreview(freedom, { importId: 'imp-1', idFactory: (() => { let n = 0; return () => `id-${++n}`; })() });
+  assert.equal(preview.drafts.length, 1);
+  assert.equal(preview.drafts[0].tx.bank, 'Freedom');
+  assert.equal(preview.report.canAutoComplete, true);
+});

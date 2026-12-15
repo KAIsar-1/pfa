@@ -3,6 +3,7 @@
 // Все данные из выписки выводятся через textContent, не через innerHTML.
 import { readPdf, PdfReadError } from '../js/pdf-engine.js';
 import { parseKaspiGoldStatement } from '../parsers/kaspi-gold-adapter.js';
+import { parseFreedomStatement } from '../parsers/freedom-adapter.js';
 import { normalizeTransaction, computeFingerprint, NormalizationError } from '../js/normalizer.js';
 import { validateTransaction, validateImport } from '../js/validator.js';
 import { findDuplicates } from '../js/duplicate-check.js';
@@ -40,9 +41,20 @@ export async function buildPreviewFromParsed(out, { now = new Date(), existing =
   return { importId, info: out.info, drafts, rejected, unmapped: out.unmapped, warnings: out.warnings, report, duplicates };
 }
 
-/** Страницы PDF -> предпросмотр (парсер Kaspi Gold + проверка дубликатов). */
+/** Банк выписки по тексту PDF: Freedom (Super Card) или, как раньше, Kaspi Gold. */
+export function detectBank(pages) {
+  const text = (Array.isArray(pages) ? pages : [])
+    .flatMap((p) => (Array.isArray(p?.items) ? p.items : []).map((i) => i?.str ?? ''))
+    .join(' ');
+  if (/kaspi/i.test(text)) return 'Kaspi';
+  if (/фридом банк|freedom bank|super card/i.test(text)) return 'Freedom';
+  return 'Kaspi';
+}
+
+/** Страницы PDF -> предпросмотр (парсер банка + проверка дубликатов). */
 export async function buildPreview(pages, options = {}) {
-  return buildPreviewFromParsed(parseKaspiGoldStatement(pages), options);
+  const parse = detectBank(pages) === 'Freedom' ? parseFreedomStatement : parseKaspiGoldStatement;
+  return buildPreviewFromParsed(parse(pages), options);
 }
 
 export function formatMinor(minor) {

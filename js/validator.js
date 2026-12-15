@@ -52,7 +52,8 @@ export function validateTransaction(tx, { today = new Date() } = {}) {
  * @param {import('./types.js').NormalizedTransaction[]} transactions
  * @param {{transactionCount?:number, totalDebit?:string|number, totalCredit?:string|number,
  *          openingBalance?:string|number, closingBalance?:string|number,
- *          periodStart?:string, periodEnd?:string, unrecognizedRowCount?:number}} expected
+ *          periodStart?:string, periodEnd?:string, unrecognizedRowCount?:number,
+ *          summaryMismatches?:object[], summaryMissing?:boolean, reconciliationComplete?:boolean}} expected
  */
 export function validateImport(transactions, expected = {}) {
   const checks = [];
@@ -101,6 +102,19 @@ export function validateImport(transactions, expected = {}) {
       fail('BALANCE_MISMATCH', 'error', 'Расчётный остаток не совпадает с остатком в выписке',
         closing, calculatedClosing);
     }
+  }
+
+  // Выписки без начального остатка (Freedom) сверяются по итогам шапки для каждого типа операций.
+  if (expected.summaryMissing === true) {
+    fail('SOURCE_SUMMARY_MISSING', 'error', 'В шапке выписки не найдены итоги по типам операций: сверить нечем');
+  }
+  if (Array.isArray(expected.summaryMismatches) && expected.summaryMismatches.length) {
+    fail('SOURCE_SUMMARY_MISMATCH', 'error',
+      `Итоги по типам операций не совпадают с шапкой выписки: ${expected.summaryMismatches.map((m) => m.operation).join(', ')}`,
+      null, expected.summaryMismatches.length);
+  }
+  if (expected.reconciliationComplete === false) {
+    fail('RECONCILIATION_INCOMPLETE', 'warning', 'В выписке нет начального остатка: остаток не сверялся, сверены итоги по типам операций');
   }
 
   if (expected.periodStart && expected.periodEnd) {

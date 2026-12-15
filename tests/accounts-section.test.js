@@ -371,3 +371,9 @@ test('оформление карточки: банк по названию, н�
   assert.equal(cardStyle({ bank: 'Неизвестный' }), 'other');
   assert.equal(cardStyle({}), 'other');
 });
+
+test('Freedom: у счёта Freedom своё оформление карточки', () => {
+  assert.equal(cardStyle({ bank: 'Freedom', isCash: false }), 'freedom');
+  assert.equal(cardStyle({ bank: 'Kaspi', isCash: false }), 'kaspi');
+  assert.equal(cardStyle({ bank: 'Halyk', isCash: false }), 'other');
+});
