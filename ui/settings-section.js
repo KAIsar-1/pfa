@@ -10,7 +10,7 @@ import { createOperationEditor } from './operation-editor.js';
 import { accountLabels, toItem } from './operations-model.js';
 import { mountRulesCard } from './rules-card.js';
 
-export function mountSettingsSection({ rulesRoot, exportRoot, documentRef = document, windowRef = documentRef?.defaultView ?? null, loadTransactions, editor, saveFile } = {}) {
+export function mountSettingsSection({ rulesRoot, exportRoot, documentRef = document, windowRef = documentRef?.defaultView ?? null, loadTransactions, editor, saveFile, openFile = null } = {}) {
   if (typeof rulesRoot?.replaceChildren !== 'function' || typeof exportRoot?.replaceChildren !== 'function') throw new TypeError('rulesRoot и exportRoot обязательны.');
   if (typeof loadTransactions !== 'function' || !editor) throw new TypeError('loadTransactions и editor обязательны.');
   const host = documentRef.createElement('div');
@@ -24,7 +24,10 @@ export function mountSettingsSection({ rulesRoot, exportRoot, documentRef = docu
   const edit = createOperationEditor({
     dialogs, editor, focusItem: () => {}, onStale: () => { reload(); },
     state: () => ({ items, labels: accountLabels(items, lists?.accounts), categories: lists?.categories ?? [], accounts: lists?.accounts ?? [], events: [], imports: [] }),
-    onApplied: (result) => { if (!destroyed && result.rules) rulesCard.setRows(result.rules); },
+    onApplied: (result) => {
+      if (result.categories && lists) lists.categories = result.categories;
+      if (!destroyed && result.rules) rulesCard.setRows(result.rules);
+    },
     onCategories(rows) { if (lists) lists.categories = rows; if (!destroyed) rulesCard.render(); },
   });
 
@@ -63,7 +66,7 @@ export function mountSettingsSection({ rulesRoot, exportRoot, documentRef = docu
   const rulesFrame = frame(rulesRoot, 'Правила категорий', 'Срабатывают при загрузке новых выписок. Уже записанные операции не меняют.');
   const exportFrame = frame(exportRoot, 'Скачать данные');
   rulesRoot.append(host);
-  const rulesCard = mountRulesCard({ card: rulesFrame.content, actions: rulesFrame.actions, dialogs, edit, editor, state: () => ({ categories: lists?.categories ?? [] }) });
+  const rulesCard = mountRulesCard({ card: rulesFrame.content, actions: rulesFrame.actions, dialogs, edit, editor, state: () => ({ categories: lists?.categories ?? [] }), openFile });
   const exportCard = mountExportCard({ card: exportFrame.content, dialogs, documentRef, ...(saveFile ? { saveFile } : {}) });
   for (const part of [rulesFrame, exportFrame]) { part.content.hidden = true; part.loading(); }
 

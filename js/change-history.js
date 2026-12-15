@@ -52,6 +52,8 @@ export function isManualCategory(values, events) {
 
 /** Категория стоит такая, какую при импорте поставило правило. */
 export const isRuleCategory = (values, events) => text(values?.CategoryID) !== '' && appliedEvents(values, events).find((event) => event.Field === 'CategoryID')?.Reason === EDIT_REASON.RULE;
+/** Нынешнее значение поля поставило правило при импорте (а не пользователь). */
+export const isRuleField = (values, events, field) => text(values?.[field]) !== '' && appliedEvents(values, events).find((event) => event.Field === field)?.Reason === EDIT_REASON.RULE;
 
 /** Последнее исключение сделал пользователь: только такую операцию можно вернуть. */
 export function isUserExcluded(values, events) {

@@ -136,16 +136,17 @@ const fileInfo = { name: 'rules.pdf', size: 10, hash: 'c'.repeat(64) };
 const commit = (ctx, ready, now = '2026-12-14T10:00:00Z') => commitImport({ sheetsApi: ctx.sheetsApi, preview: ready, fileInfo, now: new Date(now), locks: null });
 const categoriesOf = async (ctx) => Object.fromEntries((await ctx.read('Transactions')).map((row) => [row.Description, row.CategoryID ?? '']));
 const RULES = [ruleRow('r1', 'MAGNUM', 'food'), ruleRow('r2', 'magnum cafe', 'cafe'), ruleRow('r3', 'Sulpak', 'food', { IsActive: false })];
-const EXPECTED = { 'MAGNUM Almaty': 'food', 'Magnum Cafe, Abay 1': 'cafe', Sulpak: '', 'Перевод MAGNUM': '' };
+const EXPECTED = { 'MAGNUM Almaty': 'food', 'Magnum Cafe, Abay 1': 'cafe', Sulpak: '', 'Перевод MAGNUM': 'food' };
 
-test('импорт: сильнее правило с более длинным текстом; выключенное не действует, переводам категория не ставится', async () => {
+test('импорт: сильнее правило с более длинным текстом; выключенное не действует; перевод по правилу расхода становится расходом', async () => {
   const ctx = setup({ rules: RULES });
   const result = await commit(ctx, await preview('IMP'));
-  assert.deepEqual([result.importedCount, result.categorizedCount, result.ruleWarning], [4, 2, null]);
+  assert.deepEqual([result.importedCount, result.categorizedCount, result.ruleWarning], [4, 3, null]);
   assert.deepEqual(await categoriesOf(ctx), EXPECTED);
   const events = await ctx.read('ChangeLog');
   const byRule = events.filter((event) => event.Reason === EDIT_REASON.RULE);
-  assert.deepEqual(byRule.map((event) => [event.NewValue, event.RelatedEntityID, event.ChangedBy]), [['food', 'r1', 'Rule'], ['cafe', 'r2', 'Rule']]);
+  assert.deepEqual(byRule.map((event) => [event.NewValue, event.RelatedEntityID, event.ChangedBy]), [['food', 'r1', 'Rule'], ['cafe', 'r2', 'Rule'], ['Expense', 'r1', 'Rule'], ['food', 'r1', 'Rule']]);
+  assert.equal((await ctx.read('Transactions'))[3].Type, 'Expense');
   const [row] = await ctx.read('Transactions');
   assert.deepEqual([isRuleCategory(row, events), isManualCategory(row, events)], [true, false]);
 });
@@ -177,7 +178,7 @@ test('сбой после записи операций: повтор с нов�
   assert.equal(result.importedCount, 4);
   assert.deepEqual(await categoriesOf(ctx), EXPECTED);
   const events = (await ctx.read('ChangeLog')).filter((event) => event.Reason === EDIT_REASON.RULE);
-  assert.deepEqual(events.map((event) => event.NewValue), ['food', 'cafe']);
+  assert.deepEqual(events.map((event) => event.NewValue), ['food', 'cafe', 'Expense', 'food']);
 });
 
 test('ошибка в листе Rules импорт не останавливает, но попадает в итог', async () => {
@@ -198,5 +199,28 @@ test('сбой связи при чтении правил: ничего не з
   await assert.rejects(run());
   assert.equal((await ctx.read('Transactions')).length, 0);
   isBroken = false;
-  assert.equal((await run()).categorizedCount, 2);
+  assert.equal((await run()).categorizedCount, 3);
+});
+
+test('правило «не доход и не расход»: перевод не попадает в проверку, покупка становится переводом; это не правка пользователя', async () => {
+  const ctx = setup({ rules: [ruleRow('t1', 'Перевод MAGNUM', 'TRANSFER', { Direction: '' }), ruleRow('t2', 'Sulpak', 'TRANSFER', { Direction: '' }), ruleRow('r1', 'MAGNUM', 'food')] });
+  const result = await commit(ctx, await preview('IMP'));
+  assert.equal(result.importedCount, 4);
+  const rows = Object.fromEntries((await ctx.read('Transactions')).map((row) => [row.Description, [row.Type, row.CategoryID ?? '', row.RelationshipStatus ?? '']]));
+  assert.deepEqual(rows, {
+    'MAGNUM Almaty': ['Expense', 'food', ''], 'Magnum Cafe, Abay 1': ['Expense', 'food', ''],
+    Sulpak: ['Transfer', '', 'Reviewed'], 'Перевод MAGNUM': ['Transfer', '', 'Reviewed'],
+  });
+  const events = (await ctx.read('ChangeLog')).filter((event) => event.Reason === EDIT_REASON.RULE);
+  assert.deepEqual(events.filter((event) => event.Field !== 'CategoryID').map((event) => [event.Field, event.OldValue ?? '', event.NewValue, event.RelatedEntityID]),
+    [['Type', 'Expense', 'Transfer', 't2'], ['RelationshipStatus', '', 'Reviewed', 't2'], ['RelationshipStatus', '', 'Reviewed', 't1']]);
+  assert.equal((await loadImports(ctx.sheetsApi))[0].editedCount, 0);
+});
+
+test('правило «не доход и не расход» записывается без категории и направления', async () => {
+  const ctx = setup();
+  await ctx.save([{ expected: null, next: { pattern: 'Перевод другу', type: 'Transfer', categoryId: 'TRANSFER', isOn: true } }]);
+  const [row] = await ctx.read('Rules');
+  assert.deepEqual([row.CategoryID, row.Direction ?? '', toRule(row).type], ['TRANSFER', '', 'Transfer']);
+  await assert.rejects(ctx.save([{ expected: null, next: { pattern: 'Ещё перевод', type: 'Transfer', categoryId: 'food', isOn: true } }]), /Не выбрана категория/);
 });

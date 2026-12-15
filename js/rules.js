@@ -11,15 +11,21 @@ import { normalizeDescription } from './normalizer.js';
 export const PATTERN_MIN = 3;
 export const PATTERN_MAX = 300;
 const DIRECTIONS = Object.freeze({ Expense: 'Debit', Income: 'Credit' });
+/** CategoryID правила «перевод — не доход и не расход». Такой категории в листе Categories нет. */
+export const TRANSFER_RULE = 'TRANSFER';
+export const RULE_TYPES = Object.freeze(['Expense', 'Income', 'Transfer', '']);
 const MATCHES = ['Contains', 'Exact', 'StartsWith'];
 const text = (value) => (value == null ? '' : String(value).trim());
 const fail = (code, message) => { throw new TransactionEditError(code, message); };
 const readRows = async (sheetsApi, name) => (await sheetsApi.readSheet(name)).rows;
 
-/** Строка листа -> { id, pattern, type, categoryId, isOn, match }. type: 'Expense' | 'Income' | '' — оба. */
+/**
+ * Строка листа -> { id, pattern, type, categoryId, isOn, match }.
+ * type: 'Expense' | 'Income' | '' — оба | 'Transfer' — операция не доход и не расход (CategoryID = TRANSFER_RULE).
+ */
 export const toRule = (row) => ({
   id: text(row.RuleID), pattern: text(row.Pattern), categoryId: text(row.CategoryID), match: text(row.MatchType),
-  type: row.Direction === 'Credit' ? 'Income' : row.Direction === 'Debit' ? 'Expense' : '',
+  type: text(row.CategoryID) === TRANSFER_RULE ? 'Transfer' : row.Direction === 'Credit' ? 'Income' : row.Direction === 'Debit' ? 'Expense' : '',
   isOn: row.IsActive === true && row.RequiresReview !== true, // правило «с проверкой» категорию не ставит
 });
 /** На один текст и направление — одно правило. */
@@ -58,8 +64,9 @@ function toRow(id, rule, at, raw = null) {
 
 function checkRule(rule) {
   if (!isPattern(rule?.pattern)) fail('INVALID_INPUT', `В тексте правила должно быть от ${PATTERN_MIN} букв или цифр и не больше ${PATTERN_MAX} знаков.`);
-  if (!['Expense', 'Income', ''].includes(rule.type)) fail('INVALID_INPUT', 'Не выбран вид операций.');
+  if (!RULE_TYPES.includes(rule.type)) fail('INVALID_INPUT', 'Не выбран вид операций.');
   if (!text(rule.categoryId)) fail('INVALID_INPUT', 'Не выбрана категория.');
+  if ((rule.type === 'Transfer') !== (rule.categoryId === TRANSFER_RULE)) fail('INVALID_INPUT', 'Не выбрана категория.');
 }
 
 /**
@@ -81,7 +88,7 @@ async function saveUnlocked({ sheetsApi, changes, operationId, now = new Date() 
   try {
     const sheet = await readRows(sheetsApi, 'Rules');
     const planned = new Map(sheet.map(({ values, rawValues }) => [text(values.RuleID), { ...toRule(values), raw: rawValues ?? values }]));
-    const wanted = changes.filter(({ expected, next }) => next && next.categoryId !== expected?.categoryId);
+    const wanted = changes.filter(({ expected, next }) => next && next.type !== 'Transfer' && next.categoryId !== expected?.categoryId);
     if (wanted.length) {
       const categories = (await readRows(sheetsApi, 'Categories')).map((row) => row.values).filter((row) => row.IsActive === true);
       const fits = (next) => categories.some((row) => text(row.CategoryID) === next.categoryId && (!next.type || row.Type === next.type));

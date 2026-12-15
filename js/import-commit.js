@@ -8,7 +8,7 @@ import { fromTransactionRows, toTransactionRows, toImportDuplicateRow, toImportL
 import { SHEET_SCHEMAS, SCHEMA_VERSION } from './sheets-api.js';
 import { parseMinor, NormalizationError } from './normalizer.js';
 import { findDuplicates } from './duplicate-check.js';
-import { EDIT_REASON, isUserExcluded } from './change-history.js';
+import { EDIT_REASON, REVIEWED, isUserExcluded } from './change-history.js';
 import { applyRules, loadImportRules } from './rule-import.js';
 
 const newId = () => globalThis.crypto.randomUUID();
@@ -267,18 +267,25 @@ async function makeChangeRows(transactions, importId, state, now, existingRows =
  * category does not look like a manual one. Edits are blocked while the import is Processing, so on a resume a category
  * in the sheet can only come from a rule. A row already written is reused by its key.
  */
-async function makeRuleRows(transactions, importId, state, now, existingRows = []) {
+async function makeRuleRows(transactions, importId, state, now, existingRows = [], draftTypes = new Map()) {
   const known = new Map(existingRows.map((row) => [row.ChangeID, row]));
   const rows = [];
   for (const tx of transactions) {
-    if (blank(tx.categoryId)) continue;
-    const id = await stableUuid(`pfa-change|${tx.transactionId}|Rule`);
     const ruleId = state.ruleIds?.get(tx.transactionId) ?? '';
-    rows.push(known.get(id) ?? {
-      ChangeID: id, ChangeGroupID: state.changeGroupId, EntityType: 'Transaction', EntityID: tx.transactionId, TransactionID: tx.transactionId,
-      Field: 'CategoryID', OldValue: '', NewValue: tx.categoryId, ChangeType: 'Update', ChangedAt: now,
-      ChangedBy: 'Rule', Source: 'Import', RelatedEntityType: ruleId ? 'Rule' : '', RelatedEntityID: ruleId, Reason: EDIT_REASON.RULE,
-    });
+    const event = async (suffix, Field, OldValue, NewValue) => {
+      const id = await stableUuid(`pfa-change|${tx.transactionId}|${suffix}`);
+      rows.push(known.get(id) ?? {
+        ChangeID: id, ChangeGroupID: state.changeGroupId, EntityType: 'Transaction', EntityID: tx.transactionId, TransactionID: tx.transactionId,
+        Field, OldValue, NewValue, ChangeType: 'Update', ChangedAt: now,
+        ChangedBy: 'Rule', Source: 'Import', RelatedEntityType: ruleId ? 'Rule' : '', RelatedEntityID: ruleId, Reason: EDIT_REASON.RULE,
+      });
+    };
+    // Правило могло сменить вид операции (перевод -> расход) или отметить перевод проверенным: это тоже видно в истории.
+    // На повторе с новой страницы прежний вид берётся из черновика выписки.
+    const before = state.ruleIds?.retyped?.get(tx.transactionId) ?? draftTypes.get(tx.transactionId);
+    if (before && before !== tx.type) await event('RuleType', 'Type', before, tx.type);
+    if (!blank(tx.categoryId)) await event('Rule', 'CategoryID', '', tx.categoryId);
+    if (state.ruleIds?.has(tx.transactionId) && tx.relationshipStatus === REVIEWED) await event('RuleRelation', 'RelationshipStatus', '', REVIEWED);
   }
   return rows;
 }
@@ -575,7 +582,7 @@ async function commitImportUnlocked({ sheetsApi, preview, fileInfo = {}, now = n
       const changeLogRead = await sheetsApi.readSheet('ChangeLog');
       const logged = changeLogRead.rows.map((row) => row.values);
       state.changeRows = await makeChangeRows(state.transactions, prepared.importId, state, state.createdAt, logged);
-      state.changeRows.push(...await makeRuleRows(state.transactions, prepared.importId, state, state.createdAt, logged));
+      state.changeRows.push(...await makeRuleRows(state.transactions, prepared.importId, state, state.createdAt, logged, new Map(prepared.drafts.map((draft) => [draft.draftId, draft.type]))));
     }
     if (!state.duplicateRows) {
       // W8: a possible duplicate is logged only for a draft that this import actually writes.

@@ -32,7 +32,7 @@ const settle = async () => { for (let i = 0; i < 400; i += 1) await new Promise(
 const fire = (node, type) => { for (const fn of node.listeners[type] ?? []) fn(); };
 const plain = (text) => text.replace(/\s+/g, ' ');
 
-async function setup({ screen = 'settings', rules = [], rows = ROWS, accounts = [], fail = null } = {}) {
+async function setup({ screen = 'settings', rules = [], rows = ROWS, accounts = [], fail = null, openFile = null } = {}) {
   const grids = readyGrids();
   grids.Transactions.push(...rows);
   grids.Rules.push(...rules);
@@ -52,7 +52,7 @@ async function setup({ screen = 'settings', rules = [], rows = ROWS, accounts = 
   const common = { root, documentRef: fakeDocument(), windowRef: null, editor: link.editor, loadTransactions: link.loadTransactions };
   const section = screen === 'review' ? mountReviewSection({ ...common, loadReview: link.loadReview })
     : screen === 'operations' ? mountOperationsSection(common)
-      : mountSettingsSection({ ...common, rulesRoot, exportRoot, saveFile: (name, content, type) => files.push({ name, content, type }) });
+      : mountSettingsSection({ ...common, rulesRoot, exportRoot, saveFile: (name, content, type) => files.push({ name, content, type }), openFile });
   await settle();
   const dialog = () => all(root, (n) => n.tagName === 'dialog').at(-1) ?? null;
   const button = (text, node = dialog() ?? root) => {
@@ -295,4 +295,70 @@ test('CSV: формулы обезврежены, кавычки и перево
   const columns = [{ title: 'a', kind: 'text' }];
   const csv = toCsv({ columns, rows: [['+7 700'], ['-1'], [' @x'], ['две\nстроки'], ['обычный - текст'], ['\tx']] });
   assert.equal(csv, '﻿a\r\n\'+7 700\r\n\'-1\r\n\' @x\r\n"две\nстроки"\r\nобычный - текст\r\n\'\tx\r\n');
+});
+
+// ---------- загрузка правил из файла ----------
+
+// Выдуманный файл в кодировке Windows-1251, как его сохраняет Excel: текст; категория; отметка.
+const win1251 = (text) => Uint8Array.from([...text].map((char) => {
+  const code = char.charCodeAt(0);
+  if (code < 128) return code;
+  if (char === 'ё') return 0xb8;
+  if (char === 'Ё') return 0xa8;
+  return code - 0x410 + 0xc0;
+}));
+const OLD_FILE = ['LAVKA KOFE;Кофе;', 'BURGER ONE;Кафе;', 'burger one;Кафе;', 'TOY SHOP;Магазин;', 'Иван П.;Перевод близким ;',
+  'Друг А.;Друзья;Перевод', 'кэшбек;Кэшбек;', 'Отмена покупки;Разное;Возврат', 'AB;Кафе;', 'NEW PLACE;Хобби;', 'APTEKA 7;Аптека;'].join('\r\n');
+
+test('из файла: окно показывает старые категории и куда они попадут; новые категории создаются; «Отменить» удаляет правила', async () => {
+  const ctx = await setup({ rules: [rule('r1', 'APTEKA 7', 'health')], openFile: async () => ({ name: 'old.csv', bytes: win1251(OLD_FILE) }) });
+  await ctx.press('Загрузить из файла');
+  const text = plain(textOf(ctx.dialog()));
+  assert.match(text, /old\.csv: строк 11, правил получится 6\./);
+  const selects = all(ctx.dialog(), (n) => n.tagName === 'select');
+  const chosen = Object.fromEntries(selects.map((node) => [node.getAttribute('aria-label'), node.value]));
+  assert.equal(chosen['Куда: Кафе'], 'Expense|Кафе');
+  assert.equal(chosen['Куда: Кофе'], 'Expense|Кафе');
+  assert.equal(chosen['Куда: Магазин'], 'Expense|Личные покупки');
+  assert.equal(chosen['Куда: Перевод близким'], 'Expense|Поддержка семьи');
+  assert.equal(chosen['Куда: Друзья'], 'Transfer|');
+  assert.equal(chosen['Куда: Кэшбек'], 'Income|Премия и бонусы');
+  assert.equal(chosen['Куда: Разное'], '|', 'возврат не загружается');
+  assert.equal(chosen['Куда: Хобби'], '|', 'неизвестная категория — не загружать, пока не выбрана');
+  assert.match(text, /AB — короткий текст/);
+  assert.match(text, /burger one — повтор/);
+  assert.match(text, /APTEKA 7 — правило уже есть/);
+  ctx.choose(selects.find((node) => (node.getAttribute('aria-label')) === 'Куда: Хобби'), 'Expense|Прочее');
+  assert.match(textOf(ctx.button('Загрузить правила')), /Загрузить правила: 7/);
+  await ctx.press('Загрузить правила');
+  assert.match(ctx.toast(), /Правила загружены: 7/);
+  const rules = await ctx.rules();
+  assert.equal(rules.length, 8);
+  const categories = await ctx.sheet('Categories');
+  const idOf = (name) => categories.find((row) => row.Name === name)?.CategoryID;
+  assert.ok(idOf('Личные покупки') && idOf('Поддержка семьи') && idOf('Премия и бонусы'), 'недостающие категории созданы');
+  assert.equal(categories.find((row) => row.Name === 'Премия и бонусы').Type, 'Income');
+  const byText = Object.fromEntries(rules.map(([pattern, direction, category]) => [pattern, [direction, category]]));
+  assert.deepEqual(byText['Друг А.'], [null, 'TRANSFER']);
+  assert.deepEqual(byText['кэшбек'], ['Credit', idOf('Премия и бонусы')]);
+  assert.deepEqual(byText['LAVKA KOFE'], ['Debit', 'cafe']);
+  assert.match(plain(textOf(ctx.rulesRoot)), /Друг А\. → Не доход и не расход/);
+  await ctx.press('Отменить', ctx.root);
+  assert.deepEqual((await ctx.rules()).map(([pattern]) => pattern), ['APTEKA 7']);
+});
+
+test('из файла: пустой файл — понятное сообщение, ничего не записано', async () => {
+  const ctx = await setup({ openFile: async () => ({ name: 'empty.csv', bytes: new Uint8Array() }) });
+  await ctx.press('Загрузить из файла');
+  assert.match(textOf(ctx.dialog()), /В файле нет строк/);
+  assert.equal((await ctx.rules()).length, 0);
+});
+
+test('правило «не доход и не расход» в форме: категория не нужна', async () => {
+  const ctx = await setup();
+  await ctx.press('+ Правило');
+  ctx.input(0).value = 'Перевод другу';
+  ctx.choose(all(ctx.dialog(), (n) => n.tagName === 'select')[0], 'Transfer');
+  await ctx.press('Сохранить');
+  assert.deepEqual(await ctx.rules(), [['Перевод другу', null, 'TRANSFER', true]]);
 });

@@ -1,23 +1,28 @@
 /**
  * QUEUE-20 (W70): «Правила категорий» в «Настройках» — список, включение и форма правила.
- * mountRulesCard({ card, actions, dialogs, edit, editor, state }) -> { setRows, render }; state() -> { categories }
+ * mountRulesCard({ card, actions, dialogs, edit, editor, state, openFile }) -> { setRows, render }; state() -> { categories }
  *   edit — operation-editor.js: запись, повтор, «Отменить» и окно категорий общие для всех правок.
+ *   openFile() -> Promise<{ name, bytes } | null> — выбор файла CSV («Загрузить из файла»); по умолчанию — окно браузера.
  */
-import { PATTERN_MAX, PATTERN_MIN, invertRules, isPattern, readRules, ruleKey } from '../js/rules.js';
+import { PATTERN_MAX, PATTERN_MIN, TRANSFER_RULE, invertRules, isPattern, readRules, ruleKey } from '../js/rules.js';
+import { OLD_NAMES, decodeFile, groupRuleFile, nameKey, parseRuleFile, ruleChanges, usableRows } from '../js/rule-file.js';
 
-const KINDS = [['Expense', 'Расходы'], ['Income', 'Доходы']];
+const KINDS = [['Expense', 'Расходы'], ['Income', 'Доходы'], ['Transfer', 'Переводы: не доход и не расход']];
+const TRANSFER_TEXT = 'Не доход и не расход';
 const FIELD_TEXT = { Contains: 'Если в описании из выписки есть', Exact: 'Если описание из выписки', StartsWith: 'Если описание из выписки начинается с' };
 const MATCH_NOTES = { Exact: 'описание целиком', StartsWith: 'начало описания' };
 const cell = (value) => (value == null ? '' : String(value));
 const plain = ({ pattern, type, categoryId, isOn, match }) => ({ pattern, type, categoryId, isOn, match });
 
-export function mountRulesCard({ card, actions, dialogs, edit, editor, state }) {
+export function mountRulesCard({ card, actions, dialogs, edit, editor, state, openFile = null }) {
   const { make, button } = dialogs;
   let rules = [];
   const openers = new Map(); // id правила -> { main, input }
   const add = button('secondary', '+ Правило', () => open(null));
   add.setAttribute('aria-haspopup', 'dialog');
-  actions.append(add);
+  const fromFile = button('secondary', 'Загрузить из файла', () => chooseFile());
+  fromFile.setAttribute('aria-haspopup', 'dialog');
+  actions.append(fromFile, add);
   const list = make('div', 'rule-list');
   const broken = make('p', 'muted tiny');
   card.append(list, broken);
@@ -45,7 +50,7 @@ export function mountRulesCard({ card, actions, dialogs, edit, editor, state }) 
     const main = button('rule-open', undefined, () => open(rule));
     main.setAttribute('aria-haspopup', 'dialog');
     const target = make('span', 'rule-target');
-    target.append(make('span', 'muted', '→'), edit.categoryTag(rule.categoryId));
+    target.append(make('span', 'muted', '→'), rule.type === 'Transfer' ? make('span', 'cat', TRANSFER_TEXT) : edit.categoryTag(rule.categoryId));
     main.append(make('span', 'rule-text', rule.pattern), ...(MATCH_NOTES[rule.match] ? [make('small', null, MATCH_NOTES[rule.match])] : []), target);
     const label = make('label', 'check is-option');
     const input = make('input');
@@ -95,8 +100,15 @@ export function mountRulesCard({ card, actions, dialogs, edit, editor, state }) 
       pick.replaceChildren(category ? edit.categoryTag(category) : make('span', 'muted', 'Выберите категорию'), arrow);
     };
     paint();
-    kind.addEventListener('change', () => { if (typeOf(category) !== kind.value) category = ''; paint(); });
+    const sync = () => {
+      if (kind.value === 'Transfer') category = TRANSFER_RULE;
+      else if (typeOf(category) !== kind.value) category = '';
+      categoryWrap.hidden = kind.value === 'Transfer';
+      paint();
+    };
+    kind.addEventListener('change', sync);
     categoryWrap.append(make('span', null, 'Поставить категорию'), pick);
+    sync();
 
     const submit = (view) => {
       const wrong = (message, node) => { view.say(message); node.focus?.(); };
@@ -112,11 +124,128 @@ export function mountRulesCard({ card, actions, dialogs, edit, editor, state }) 
     };
     dialogs.open({
       title: rule ? 'Правило' : 'Новое правило', returnFocus: () => openers.get(rule?.id)?.main ?? add, focus: () => (rule ? null : pattern),
-      body: [textWrap, kindWrap, categoryWrap, make('p', 'muted tiny field-note', 'Большие и маленькие буквы и знаки препинания не важны. Если подходят два правила, сработает то, где текст длиннее.')],
+      body: [textWrap, kindWrap, categoryWrap, make('p', 'muted tiny field-note', 'Большие и маленькие буквы и знаки препинания не важны. Если подходят два правила, сработает то, где текст длиннее. Правило расхода или дохода делает такой операцией и перевод из выписки.')],
       foot: (view) => [
         rule ? button('danger', 'Удалить', () => store(view, { id: rule.id, expected: plain(rule), next: null }, 'Правило удалено')) : button('secondary', 'Отмена', view.close),
         button('primary', 'Сохранить', () => submit(view)),
       ],
+    });
+  }
+
+  // ---- «Загрузить из файла» ----
+
+  const pickFile = openFile ?? (() => new Promise((resolve) => {
+    const input = make('input');
+    input.type = 'file';
+    input.accept = '.csv,.txt,text/csv,text/plain';
+    input.addEventListener('change', async () => {
+      const file = input.files?.[0];
+      resolve(file ? { name: file.name, bytes: new Uint8Array(await file.arrayBuffer()) } : null);
+    });
+    input.click();
+  }));
+
+  async function chooseFile() {
+    let file;
+    try {
+      file = await pickFile();
+    } catch {
+      dialogs.toast('Не удалось прочитать файл.', { error: true });
+      return;
+    }
+    if (!file) return;
+    const rows = parseRuleFile(decodeFile(file.bytes));
+    if (!rows.length) {
+      dialogs.open({ title: 'Загрузить из файла', body: make('p', null, 'В файле нет строк. Нужен CSV: в первом столбце текст из выписки, во втором — категория.'), foot: (view) => button('primary', 'Понятно', view.close), returnFocus: () => fromFile });
+      return;
+    }
+    review(file.name, groupRuleFile(rows, { categories: state().categories, rules }));
+  }
+
+  /** Окно проверки: у каждой старой категории — куда она попадёт. */
+  function review(fileName, groups) {
+    const active = () => state().categories.filter((row) => row.IsActive === true && (row.Type === 'Expense' || row.Type === 'Income'));
+    const exists = (kind, name) => active().some((row) => row.Type === kind && nameKey(row.Name) === nameKey(name));
+    // Новые категории из словаря — их можно выбрать, хотя в таблице их ещё нет.
+    const fresh = [...new Map(Object.values(OLD_NAMES).filter(([name, kind]) => name && kind !== 'Transfer').map(([name, kind]) => [`${kind}|${nameKey(name)}`, [kind, name]])).values()];
+    const optionList = () => {
+      const own = active().map((row) => [row.Type, cell(row.Name), false]);
+      const extra = fresh.filter(([kind, name]) => !exists(kind, name)).map(([kind, name]) => [kind, name, true]);
+      return [
+        ['', '', 'Не загружать'],
+        ...[...own, ...extra].sort((a, b) => a[0].localeCompare(b[0]) || a[1].localeCompare(b[1], 'ru')).map(([kind, name, isNew]) => [kind, name, `${kind === 'Income' ? 'Доход' : 'Расход'}: ${name}${isNew ? ' (новая)' : ''}`]),
+        ['Transfer', '', TRANSFER_TEXT],
+      ];
+    };
+    const summary = make('p', 'muted');
+    const count = () => groups.reduce((sum, group) => sum + (['Expense', 'Income', 'Transfer'].includes(group.target.kind) ? usableRows(group).length : 0), 0);
+    let save = null;
+    const update = () => {
+      const total = groups.reduce((sum, group) => sum + group.rows.length, 0);
+      summary.textContent = `${fileName}: строк ${total}, правил получится ${count()}. Повторы, короткий текст и правила, которые уже есть, пропускаются.`;
+      if (save) { save.textContent = `Загрузить правила: ${count()}`; save.disabled = count() === 0; }
+    };
+    const groupNode = (group) => {
+      const box = make('div', 'rule-group');
+      const select = make('select', 'field');
+      select.setAttribute('aria-label', `Куда: ${group.oldName}`);
+      const options = optionList();
+      select.replaceChildren(...options.map(([kind, name, label]) => { const option = make('option', null, label); option.value = `${kind}|${name}`; return option; }));
+      // Чего нет среди вариантов (возврат, неизвестная категория), по умолчанию не загружается.
+      const found = options.find(([kind, name]) => kind && kind === group.target.kind && nameKey(name) === nameKey(group.target.name));
+      group.target = found ? { kind: found[0], name: found[1] } : { kind: '', name: '' };
+      select.value = `${group.target.kind}|${group.target.name}`;
+      select.addEventListener('change', () => {
+        const [kind, ...rest] = select.value.split('|');
+        group.target = { kind, name: rest.join('|') };
+        update();
+      });
+      const usable = usableRows(group).length;
+      const head = make('div', 'rule-group-head');
+      head.append(make('b', null, group.oldName), make('small', 'muted', [group.mark, `строк ${group.rows.length}`, usable !== group.rows.length ? `в правила ${usable}` : ''].filter(Boolean).join(' · ')));
+      const details = make('details', 'rule-group-rows');
+      details.append(make('summary', null, 'Показать строки'));
+      const list = make('ul', 'rule-group-list');
+      list.append(...group.rows.map((row) => {
+        const item = make('li', row.skip ? 'muted' : null, row.pattern || '(пусто)');
+        if (row.skip) item.append(make('small', null, ` — ${row.skip}`));
+        return item;
+      }));
+      details.append(list);
+      box.append(head, select, details);
+      return box;
+    };
+    const nodes = groups.map(groupNode);
+    dialogs.open({
+      title: 'Загрузить правила из файла', kind: 'side', returnFocus: () => fromFile,
+      body: [summary, make('p', 'muted tiny', 'Правила сработают при загрузке новых выписок; уже записанные операции не изменятся. «Не доход и не расход» — перевод, он не попадёт в «Требуют проверки».'), ...nodes],
+      foot: (view) => {
+        save = button('primary', '', () => send(view, groups));
+        update();
+        return [button('secondary', 'Отмена', view.close), save];
+      },
+    });
+  }
+
+  /** Создать недостающие категории, затем записать правила одним действием; «Отменить» удаляет эти правила. */
+  function send(view, groups) {
+    edit.save(view, {
+      message: `Правила загружены: ${groups.reduce((sum, group) => sum + (['Expense', 'Income', 'Transfer'].includes(group.target.kind) ? usableRows(group).length : 0), 0)}`,
+      send: async ({ operationId, now }) => {
+        let categories = state().categories;
+        const ids = new Map();
+        for (const group of groups) {
+          const { kind, name } = group.target;
+          if ((kind !== 'Expense' && kind !== 'Income') || ids.has(nameKey(name))) continue;
+          let own = categories.find((row) => row.Type === kind && nameKey(row.Name) === nameKey(name));
+          if (!own) ({ category: own, categories } = await editor.createCategory({ name, type: kind }));
+          ids.set(nameKey(name), cell(own.CategoryID));
+        }
+        const changes = ruleChanges(groups, ids);
+        const result = await editor.saveRules({ changes, operationId, now });
+        return { ...result, categories };
+      },
+      undo: (result) => ({ send: ({ operationId, now }) => editor.saveRules({ changes: invertRules(result.changes), operationId, now }) }),
     });
   }
 

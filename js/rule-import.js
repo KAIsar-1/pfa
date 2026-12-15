@@ -1,5 +1,7 @@
 // QUEUE-20 (W69): правила категорий при записи новой выписки. Запись самих правил — js/rules.js.
 import { categorizeTransaction } from './categorization.js';
+import { TRANSFER_RULE } from './rules.js';
+import { REVIEWED } from './change-history.js';
 
 const readValues = async (sheetsApi, name) => (await sheetsApi.readSheet(name)).rows.map((row) => row.values);
 const BROKEN_SHEET = new Set(['INVALID_SHEET_VALUE', 'SCHEMA_MISMATCH']);
@@ -18,18 +20,35 @@ export async function loadImportRules(sheetsApi) {
   }
 }
 
-/** Поставить категории операциям новой выписки. Уже стоящая категория не меняется. -> TransactionID -> RuleID */
+/**
+ * Поставить категории операциям новой выписки. Уже стоящая категория не меняется. -> TransactionID -> RuleID
+ * Правило расхода или дохода делает перевод из выписки расходом или доходом (банк называет переводом и оплату
+ * человеку). Правило «перевод» (TRANSFER_RULE) делает операцию переводом без вопроса в «Требуют проверки».
+ * Прежний вид таких операций — в applied.retyped (TransactionID -> Type), для истории изменений.
+ */
 export function applyRules(transactions, { rules, categories }) {
   const applied = new Map();
+  applied.retyped = new Map();
   if (!rules.length) return applied;
   for (const tx of transactions) {
-    if (tx.categoryId) continue;
+    if (tx.categoryId || !['Expense', 'Income', 'Transfer'].includes(tx.type)) continue;
+    // Для правил перевод выглядит как расход или доход: так его найдут правила нужного направления.
+    const type = tx.type === 'Transfer' ? (tx.direction === 'Debit' ? 'Expense' : 'Income') : tx.type;
+    const transfer = { CategoryID: TRANSFER_RULE, Name: '', ParentCategoryID: null, Type: type, IsActive: true };
     const result = categorizeTransaction({
-      transaction: { TransactionID: tx.transactionId, Description: tx.description, Type: tx.type, Direction: tx.direction, Status: 'Pending' }, rules, categories,
+      transaction: { TransactionID: tx.transactionId, Description: tx.description, Type: type, Direction: tx.direction, Status: 'Pending' }, rules, categories: [...categories, transfer],
     });
     if (result.status !== 'APPLIED') continue;
-    tx.categoryId = result.categoryId;
-    tx.subcategoryId = result.subcategoryId;
+    const before = tx.type;
+    if (result.categoryId === TRANSFER_RULE) {
+      tx.type = 'Transfer';
+      tx.relationshipStatus = REVIEWED;
+    } else {
+      tx.type = type;
+      tx.categoryId = result.categoryId;
+      tx.subcategoryId = result.subcategoryId;
+    }
+    if (tx.type !== before) applied.retyped.set(tx.transactionId, before);
     applied.set(tx.transactionId, result.matchedRuleIds[0] ?? '');
   }
   return applied;

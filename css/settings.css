@@ -6,3 +6,5 @@
 .rule-row>.check{flex:none;gap:8px;font-size:13px}.rule-list[inert]{opacity:.6}
 .settings .stack>div>.card{margin-bottom:0}.settings .stack>div:empty{display:none}
 .settings .kv>.field{width:min(230px,62%);min-width:0}
+.rule-group{display:grid;gap:8px;padding:12px 0;border-top:1px solid var(--line)}.rule-group-head{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:4px 10px}.rule-group-head b{overflow-wrap:anywhere}
+.rule-group-rows summary{min-height:32px;display:flex;align-items:center;cursor:pointer;color:var(--accent);font-size:13px}.rule-group-list{max-height:240px;overflow:auto;margin:4px 0 0;padding-left:20px;font-size:13px;line-height:1.5;overflow-wrap:anywhere}
