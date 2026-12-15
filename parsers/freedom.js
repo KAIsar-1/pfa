@@ -42,6 +42,8 @@ export function extractFreedomStatementInfo(pages, { layout } = {}) {
   // Карта Freedom: Super Card или Deposit card — от неё зависит вид карточки счёта.
   info.cardType = /super\s*card/i.test(text) ? 'supercard' : /deposit\s*card|депозитн\S* карт/i.test(text) ? 'deposit' : null;
   info.parserVersion = `freedom-${info.cardType ?? 'card'}/1.1`;
+  const cardMatch = text.match(/Номер карты:\s*\*+\s*(\d{4})/i);
+  info.cardMask = cardMatch ? `*${cardMatch[1]}` : null;
   const period = text.match(/за период\s+с\s+(\d{2}\.\d{2}\.\d{4})\s+по\s+(\d{2}\.\d{2}\.\d{4})/i);
   if (period) { info.periodStart = parseDate(period[1]); info.periodEnd = parseDate(period[2]); }
 

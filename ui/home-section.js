@@ -132,7 +132,7 @@ export function mountHomeSection({ root, documentRef = document, windowRef = doc
 
   function render() {
     if (!context) return;
-    labels = accountLabels(items, context.accounts);
+    labels = accountLabels(items, context.accounts, { imports: context.imports });
     const hidden = hiddenAccounts(context.accounts);
     filter.drop(labels, hidden);
     data = homeData(items, context, { month: month ?? '', accounts });

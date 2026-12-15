@@ -394,3 +394,13 @@ test('Freedom: в подписи счёта последние цифры ном
   assert.equal(tailOf('KZ00FAKE000000001234KZT'), '1234');
   assert.equal(tailOf('KZ00TEST4417'), '4417');
 });
+
+test('Счета: где больше денег, тот выше; подпись — окончание карты из шапки выписки', async () => {
+  const ctx = await setup({
+    transactions: [txValues('A'), txValues('B', { AccountID: 'KZ00TEST9001', ImportID: 'IMP2' }), opening({ Amount: 9000000 })],
+    imports: [imp('IMP', { ParserVersion: 'kaspi-gold/0.2.0;card=4110' }), imp('IMP2', { AccountID: 'KZ00TEST9001', StatementBalance: 7000000 })],
+  });
+  const names = ctx.cards().map((card) => all(card, (n) => hasClass(n, 'acc-name'))[0].textContent);
+  assert.deepEqual(names, ['Наличные', 'Kaspi ·· 9001', 'Kaspi *4110'], 'по остатку: 90 000 > 70 000 > 50 000');
+  ctx.section.destroy();
+});

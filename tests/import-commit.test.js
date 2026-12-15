@@ -1718,7 +1718,7 @@ async function multiPreview(importId) {
     row({ bank: 'Freedom', accountId: 'FR-KZT', description: 'Тенге', currency: 'KZT' }),
     row({ bank: 'Freedom', accountId: 'FR-USD', description: 'Доллары', currency: 'USD', amount: '2,00' }),
   ];
-  const freedomInfo = { periodStart: '2026-12-01', periodEnd: '2026-12-31', accountNumber: 'FR-KZT', closingBalance: '900.00', parserVersion: 'freedom-supercard/1.1' };
+  const freedomInfo = { periodStart: '2026-12-01', periodEnd: '2026-12-31', accountNumber: 'FR-KZT', closingBalance: '900.00', parserVersion: 'freedom-supercard/1.1', cardMask: '*4110' };
   return buildPreviewFromParsed({
     parsed, info: freedomInfo, unmapped: [], warnings: [],
     expected: { unrecognizedRowCount: 0, reconciliationComplete: false },
@@ -1736,7 +1736,7 @@ test('Freedom: файл с двумя счетами — две записи Imp
   assert.equal(result.importStatus, 'CompletedWithWarnings');
   assert.equal(result.importedCount, 2);
   assert.equal(result.parts.length, 2);
-  assert.deepEqual(sheets.data.ImportLog.map((r) => [r.Bank, r.AccountID, r.FileHash === fileInfo.hash, r.ParserVersion]), [['Freedom', 'FR-KZT', true, 'freedom-supercard/1.1'], ['Freedom', 'FR-USD', true, 'freedom-supercard/1.1']]);
+  assert.deepEqual(sheets.data.ImportLog.map((r) => [r.Bank, r.AccountID, r.FileHash === fileInfo.hash, r.ParserVersion]), [['Freedom', 'FR-KZT', true, 'freedom-supercard/1.1;card=4110'], ['Freedom', 'FR-USD', true, 'freedom-supercard/1.1;card=4110']]);
   assert.deepEqual(sheets.data.Transactions.map((r) => [r.AccountID, r.Currency]), [['FR-KZT', 'KZT'], ['FR-USD', 'USD']]);
   const again = await commitImport({ sheetsApi: sheets, preview: await multiPreview('imp-multi-2'), fileInfo });
   assert.equal(again.alreadyCompleted, true);

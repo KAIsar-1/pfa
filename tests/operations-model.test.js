@@ -1,7 +1,7 @@
 // QUEUE-16 (W41): поиск, фильтры, сортировка, итоги. Данные выдуманы.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { accountLabels, categoryView, findItems, similarTo, sumText, toItem, totalsOf, DEFAULT_FILTERS, ofOperations, plural } from '../ui/operations-model.js';
+import { accountLabels, cardEndings, categoryView, findItems, similarTo, sumText, toItem, totalsOf, DEFAULT_FILTERS, ofOperations, plural } from '../ui/operations-model.js';
 
 let row = 1;
 const item = (id, values = {}) => toItem({ rowNumber: ++row, values: {
@@ -72,4 +72,21 @@ test('столбец «Категория»: без загруженных ка�
 test('склонения', () => {
   assert.deepEqual([1, 2, 5, 11, 21, 112].map((n) => plural(n, 'операция', 'операции', 'операций')), ['операция', 'операции', 'операций', 'операций', 'операция', 'операций']);
   assert.deepEqual([1, 11, 21, 4].map(ofOperations), ['1 операции', '11 операций', '21 операции', '4 операций']);
+});
+
+test('подпись счёта по окончанию карты; у счетов одной карты в разных валютах — валюта', () => {
+  const imports = [
+    { Bank: 'Freedom', AccountID: 'KZ00FAKE0000000001KZT', ParserVersion: 'freedom-supercard/1.1;card=4110', ImportDate: '2026-12-01', ImportStatus: 'Completed' },
+    { Bank: 'Freedom', AccountID: 'KZ00FAKE0000000002USD', ParserVersion: 'freedom-supercard/1.1;card=4110', ImportDate: '2026-12-01', ImportStatus: 'Completed' },
+    { Bank: 'Kaspi', AccountID: 'KZ00TEST4417', ParserVersion: 'kaspi-gold/0.2.0;card=1111', ImportDate: '2026-11-01', ImportStatus: 'Completed' },
+    { Bank: 'Kaspi', AccountID: 'KZ00TEST4417', ParserVersion: 'kaspi-gold/0.2.0;card=2222', ImportDate: '2026-12-01', ImportStatus: 'Cancelled' },
+  ];
+  assert.equal(cardEndings(imports).get('Kaspi|KZ00TEST4417'), '1111', 'отменённый импорт не в счёт');
+  const items = [
+    { bank: 'Freedom', account: 'KZ00FAKE0000000001KZT', accountKey: 'Freedom|KZ00FAKE0000000001KZT' },
+    { bank: 'Freedom', account: 'KZ00FAKE0000000002USD', accountKey: 'Freedom|KZ00FAKE0000000002USD' },
+    { bank: 'Kaspi', account: 'KZ00TEST4417', accountKey: 'Kaspi|KZ00TEST4417' },
+  ];
+  assert.deepEqual([...accountLabels(items, [], { imports }).values()].sort(), ['Freedom *4110', 'Freedom *4110 USD', 'Kaspi *1111']);
+  assert.deepEqual([...accountLabels(items, []).values()].sort(), ['Freedom ·· 0001', 'Freedom ·· 0002', 'Kaspi ·· 4417'], 'без импортов — как раньше');
 });

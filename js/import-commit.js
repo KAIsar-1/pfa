@@ -312,6 +312,16 @@ async function makeDuplicateRows(sheetsApi, records, importId) {
   return rows;
 }
 
+/**
+ * ParserVersion в ImportLog: версия парсера и последние 4 цифры номера карты из шапки выписки
+ * («freedom-supercard/1.1;card=4110»). По окончанию карты счёт подписывается на экранах.
+ */
+function parserVersionOf(fileInfo, info) {
+  const base = fileInfo.parserVersion ?? info?.parserVersion ?? null;
+  const card = String(info?.cardMask ?? '').match(/(\d{4})$/)?.[1];
+  return card ? `${base ?? 'pdf'};card=${card}` : base;
+}
+
 function statementTotalMinor(info) {
   if (info?.statementTotal != null) return typeof info.statementTotal === 'number' ? info.statementTotal : parseMinor(info.statementTotal, { allowZero: true });
   if (info?.totalDebit == null || info?.totalCredit == null) return null;
@@ -650,7 +660,7 @@ async function commitImportUnlocked({ sheetsApi, preview, fileInfo = {}, now = n
           fileHash: identity.fileHash,
           fileSize: fileInfo.size ?? fileInfo.fileSize ?? null,
           importDate: state.createdAt, createdAt: state.createdAt,
-          parserVersion: fileInfo.parserVersion ?? preview.info?.parserVersion ?? null,
+          parserVersion: parserVersionOf(fileInfo, preview.info),
           expected: {
             periodStart: preview.info?.periodStart,
             periodEnd: preview.info?.periodEnd,

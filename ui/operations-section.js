@@ -161,7 +161,7 @@ export function mountOperationsSection({ root, documentRef = document, windowRef
   toolbar.append(search, monthSelect, accountButton, moreButton, startSelect, typeSelect, categorySelect, sortSelect, archivedLabel);
 
   function refreshFilters() {
-    labels = accountLabels(items, context?.accounts);
+    labels = accountLabels(items, context?.accounts, { imports: context?.imports });
     hidden = hiddenAccounts(context?.accounts);
     for (const key of [...accounts]) if (!labels.has(key) || hidden.has(key)) accounts.delete(key);
     const months = monthsOf(items);

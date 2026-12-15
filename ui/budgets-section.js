@@ -61,7 +61,7 @@ export function mountBudgetsSection({ root, documentRef = document, windowRef = 
 
   const edit = createOperationEditor({
     dialogs, editor, onApplied, focusItem: () => add.focus?.({ preventScroll: true }),
-    state: () => ({ items, labels: accountLabels(items, context?.accounts), categories: context?.categories ?? [], events: context?.events ?? [], imports: context?.imports ?? [], accounts: context?.accounts ?? [] }),
+    state: () => ({ items, labels: accountLabels(items, context?.accounts, { imports: context?.imports }), categories: context?.categories ?? [], events: context?.events ?? [], imports: context?.imports ?? [], accounts: context?.accounts ?? [] }),
     onStale: () => { reload(); },
     onCategories(next) { if (context) { context.categories = next; render(); } },
   });
@@ -123,7 +123,7 @@ export function mountBudgetsSection({ root, documentRef = document, windowRef = 
 
   function render() {
     if (!context) return;
-    const labels = accountLabels(items, context.accounts);
+    const labels = accountLabels(items, context.accounts, { imports: context.imports });
     const hidden = hiddenAccounts(context.accounts);
     filter.drop(labels, hidden);
     book = budgetBook(items, context, rows, { accounts, today: today() });

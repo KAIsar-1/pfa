@@ -55,7 +55,7 @@ export function accountViews(items, { imports = [], events = [], accounts = [] }
     rows.set(source.accountKey, row);
   }
   const hidden = hiddenAccounts(accounts);
-  const labels = accountLabels([...byKey.values()].map((view) => ({ bank: view.bank, account: view.accountId, accountKey: view.key })), accounts, { reveal: true });
+  const labels = accountLabels([...byKey.values()].map((view) => ({ bank: view.bank, account: view.accountId, accountKey: view.key })), accounts, { reveal: true, imports: finished });
   const cash = cashBalance(items.map((item) => item.values));
   const views = [...byKey.values()].map((view) => {
     const row = rows.get(view.key) ?? null;
@@ -70,8 +70,14 @@ export function accountViews(items, { imports = [], events = [], accounts = [] }
       opening: isCash ? cash.opening : null, lastImport: own[0] ?? null, income: total.income, expense: total.expense,
     };
   });
-  const order = (view) => (view.active ? 0 : 2) + (view.isCash ? 1 : 0);
-  return views.sort((a, b) => order(a) - order(b) || a.label.localeCompare(b.label, 'ru'));
+  // Решение владельца (15.12.2026): где больше денег, тот выше. Скрытые — в конце; тенге раньше других валют
+  // (их не сравнить без курса); счёт без известного остатка — после счетов с остатком.
+  const rank = (view) => [view.active ? 0 : 1, view.currency === CASH_CURRENCY ? '' : view.currency, view.balance.minor === null ? 1 : 0];
+  return views.sort((a, b) => {
+    const [x, y] = [rank(a), rank(b)];
+    for (let i = 0; i < x.length; i += 1) if (x[i] !== y[i]) return x[i] < y[i] ? -1 : 1;
+    return (b.balance.minor ?? 0) - (a.balance.minor ?? 0) || a.label.localeCompare(b.label, 'ru');
+  });
 }
 
 export function tailOf(account) {

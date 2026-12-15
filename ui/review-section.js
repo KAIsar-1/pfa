@@ -73,7 +73,7 @@ export function mountReviewSection({ root, documentRef = document, windowRef = d
     return accounts.size ? list.filter((pair) => accounts.has(accountKey(pair.newTx)) || accounts.has(accountKey(pair.existingTx))) : list;
   }
   function compute() {
-    labels = accountLabels(items, context.accounts);
+    labels = accountLabels(items, context.accounts, { imports: context.imports });
     hidden = hiddenAccounts(context.accounts);
     for (const key of [...accounts]) if (!labels.has(key) || hidden.has(key)) accounts.delete(key);
     const all = reviewCards(items, context);

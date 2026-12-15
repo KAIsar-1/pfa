@@ -34,6 +34,7 @@ test('Freedom: шапка — период, тенговый счёт и кон�
   assert.deepEqual(info.summaryByOperation, { 'Перевод': -30000, 'Покупка': -5050 });
   assert.equal(info.cardType, 'supercard');
   assert.equal(info.parserVersion, 'freedom-supercard/1.1');
+  assert.equal(extractFreedomStatementInfo([{ pageNumber: 1, items: multiCover([]) }]).cardMask, '*0000');
   const deposit = extractFreedomStatementInfo([{ pageNumber: 1, items: [item('Выписка по карте Deposit Card', 20, 800)] }]);
   assert.equal(deposit.cardType, 'deposit');
   assert.equal(detectBank([{ pageNumber: 1, items: [item('Выписка по карте Deposit Card', 20, 800)] }]), 'Freedom');

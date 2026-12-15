@@ -50,6 +50,7 @@ export function parseKaspiGoldStatement(pages, { expectedTransactionCount, typeM
   }
 
   const result = parseKaspiGoldPages(pages);
+  info.parserVersion = `kaspi-gold/${result.parserVersion}`;
 
   const parsed = [];
   const unmapped = [];

@@ -114,7 +114,7 @@ export function mountAccountsSection({ root, documentRef = document, windowRef =
 
   const edit = createOperationEditor({
     dialogs, editor, onApplied, focusItem: () => focusAccount(views.find((view) => view.isCash)?.key),
-    state: () => ({ items, labels: accountLabels(items, context?.accounts), categories: context?.categories ?? [], events: context?.events ?? [], imports: context?.imports ?? [], accounts: context?.accounts ?? [] }),
+    state: () => ({ items, labels: accountLabels(items, context?.accounts, { imports: context?.imports }), categories: context?.categories ?? [], events: context?.events ?? [], imports: context?.imports ?? [], accounts: context?.accounts ?? [] }),
     onStale: () => { reload(); },
     onCategories(rows) { if (context) context.categories = rows; },
   });
@@ -225,7 +225,7 @@ export function mountAccountsSection({ root, documentRef = document, windowRef =
     const className = `acc-balance${view.balance.minor < 0 ? ' is-negative' : ''}`;
     if (view.balance.minor === null) return make('div', className, DASH);
     const node = button('acc-open-days', undefined, () => openBalanceDays({
-      dialogs, documentRef, windowRef, title: `${view.label}: остаток по дням`, views: [view], items, context, labels: accountLabels(items, context.accounts, { reveal: true }), month, returnFocus: () => openers.get(view.key),
+      dialogs, documentRef, windowRef, title: `${view.label}: остаток по дням`, views: [view], items, context, labels: accountLabels(items, context.accounts, { reveal: true, imports: context.imports }), month, returnFocus: () => openers.get(view.key),
     }));
     node.setAttribute('aria-haspopup', 'dialog');
     node.append(make('span', className, formatPlain(view.balance.minor, view.currency)), make('span', 'stat-more', 'По дням ›'));

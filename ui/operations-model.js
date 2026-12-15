@@ -170,10 +170,19 @@ export function mergeRows(items, transactions) {
  * Подпись счёта: своё название, иначе «Kaspi ·· 4417». Если у двух счетов она совпала — номер целиком.
  * Скрытый счёт нигде, кроме экрана «Счета» (reveal), не называется.
  */
-export function accountLabels(items, accounts = [], { reveal = false } = {}) {
+export function accountLabels(items, accounts = [], { reveal = false, imports = [] } = {}) {
   const names = new Map(accounts.map((row) => [accountOfRow(row).accountKey, cell(row.AccountName).trim()]));
   const hidden = reveal ? new Set() : hiddenAccounts(accounts);
+  const cards = cardEndings(imports);
+  // Счета одной карты в разных валютах (Freedom): у не-тенговых к окончанию карты добавляется валюта.
+  const cardUse = new Map();
+  for (const key of new Set(items.map((item) => item.accountKey))) if (cards.has(key)) cardUse.set(cards.get(key), (cardUse.get(cards.get(key)) ?? 0) + 1);
   const short = (item) => {
+    const card = cards.get(item.accountKey);
+    if (card) {
+      const currency = item.account.match(/\d([A-Z]{3})$/)?.[1];
+      return `${item.bank} *${card}${cardUse.get(card) > 1 && currency && currency !== 'KZT' ? ` ${currency}` : ''}`;
+    }
     const tail = item.account.replace(/[^\p{L}\p{N}]/gu, '').replace(/(\d)[A-Z]{3}$/, '$1'); // Freedom: номер счёта кончается кодом валюты (…1234KZT)
     return item.account === DASH ? item.bank : `${item.bank} ·· ${tail.length > 4 ? tail.slice(-4) : item.account}`;
   };
@@ -187,6 +196,23 @@ export function accountLabels(items, accounts = [], { reveal = false } = {}) {
   const seen = new Map();
   for (const { short: text } of labels.values()) seen.set(text, (seen.get(text) ?? 0) + 1);
   return new Map([...labels].map(([key, text]) => [key, seen.get(text.short) > 1 ? text.full : text.short]).sort((a, b) => a[1].localeCompare(b[1], 'ru')));
+}
+
+/**
+ * Окончание номера карты по счёту: из ParserVersion последнего неотменённого импорта («…;card=4110»).
+ * Номер карты печатается в шапке выписки; в таблицу пишутся только последние 4 цифры.
+ */
+export function cardEndings(imports = []) {
+  const latest = new Map();
+  for (const row of imports) {
+    if (cell(row.ImportStatus) === 'Cancelled') continue;
+    const card = cell(row.ParserVersion).match(/(?:^|;)card=(\d{4})(?:;|$)/)?.[1];
+    if (!card) continue;
+    const key = accountOfRow(row).accountKey;
+    const date = cell(row.ImportDate) || cell(row.CreatedAt);
+    if (!latest.has(key) || latest.get(key).date < date) latest.set(key, { card, date });
+  }
+  return new Map([...latest].map(([key, value]) => [key, value.card]));
 }
 
 /** Месяцы, за которые есть операции; новые сверху. */
