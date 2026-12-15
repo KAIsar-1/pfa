@@ -47,7 +47,15 @@ export async function buildPreviewFromParsed(out, { now = new Date(), existing =
  * предупреждения всех счетов, итоги основного (первого) счёта, число операций — всех.
  */
 function splitByAccount(preview, out, { idFactory }) {
-  const parts = out.accounts.map((account, index) => {
+  // Счёт из шапки без операций (у Halyk в шапке все валюты договора) не записывается отдельным импортом,
+  // если по нему и сверять нечего: остаток не менялся и итогов нет.
+  const moved = (account) => {
+    const e = account.expected ?? {};
+    const nonZero = (v) => v !== null && v !== undefined && Number(v) !== 0;
+    return e.openingBalance !== e.closingBalance || nonZero(e.totalCredit) || nonZero(e.totalDebit);
+  };
+  const used = out.accounts.filter((account, index) => index === 0 || moved(account) || preview.drafts.some((d) => d.tx.accountId === account.accountNumber));
+  const parts = used.map((account, index) => {
     const own = preview.drafts.filter((d) => d.tx.accountId === account.accountNumber);
     const ids = new Set(own.map((d) => d.draftId));
     const main = index === 0;

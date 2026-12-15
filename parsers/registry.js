@@ -4,8 +4,9 @@
 // Приложение берёт первый парсер, чей detect ответил «да»; порядок важен только при совпадении фраз.
 import * as kaspi from './kaspi-gold-adapter.js';
 import * as freedom from './freedom-adapter.js';
+import * as halyk from './halyk-adapter.js';
 
-export const PARSERS = Object.freeze([kaspi, freedom]);
+export const PARSERS = Object.freeze([kaspi, freedom,halyk]);
 
 // Если ни один парсер не узнал выписку, как раньше пробуем Kaspi Gold: он остановит импорт
 // понятной ошибкой «Не удалось прочитать данные шапки выписки».
