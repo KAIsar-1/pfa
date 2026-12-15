@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { createSheetsLink } from '../js/sheets-link.js';
 import { createSheetsApi, SHEET_SCHEMAS } from '../js/sheets-api.js';
 import { STARTER_CATEGORIES } from '../js/categories.js';
-import { accountViews, balanceTotals } from '../ui/accounts-model.js';
+import { accountViews, balanceTotals, tailOf } from '../ui/accounts-model.js';
 import { mountAccountsSection, cardStyle, groupMultiCurrency } from '../ui/accounts-section.js';
 import { startApp } from '../ui/app.js';
 import { todayOf } from '../ui/cash-form.js';
@@ -386,4 +386,9 @@ test('Freedom: счета в тенге и долларах — одна кар�
   assert.deepEqual(extras.get('Freedom|KZT').map((c) => c.key), ['Freedom|USD']);
   const two = groupMultiCurrency([v('Freedom', 'KZT', 'a'), v('Freedom', 'KZT', 'b'), v('Freedom', 'USD', 'c')]);
   assert.equal(two.cards.length, 3, 'два тенговых счёта Freedom — не группируем');
+});
+
+test('Freedom: в подписи счёта последние цифры номера, без кода валюты', () => {
+  assert.equal(tailOf('KZ00FAKE000000001234KZT'), '1234');
+  assert.equal(tailOf('KZ00TEST4417'), '4417');
 });

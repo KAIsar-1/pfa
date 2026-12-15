@@ -174,7 +174,7 @@ export function accountLabels(items, accounts = [], { reveal = false } = {}) {
   const names = new Map(accounts.map((row) => [accountOfRow(row).accountKey, cell(row.AccountName).trim()]));
   const hidden = reveal ? new Set() : hiddenAccounts(accounts);
   const short = (item) => {
-    const tail = item.account.replace(/[^\p{L}\p{N}]/gu, '');
+    const tail = item.account.replace(/[^\p{L}\p{N}]/gu, '').replace(/(\d)[A-Z]{3}$/, '$1'); // Freedom: номер счёта кончается кодом валюты (…1234KZT)
     return item.account === DASH ? item.bank : `${item.bank} ·· ${tail.length > 4 ? tail.slice(-4) : item.account}`;
   };
   const label = (item) => {

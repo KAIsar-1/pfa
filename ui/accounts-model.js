@@ -75,7 +75,7 @@ export function accountViews(items, { imports = [], events = [], accounts = [] }
 }
 
 export function tailOf(account) {
-  const tail = account.replace(/[^\p{L}\p{N}]/gu, '');
+  const tail = account.replace(/[^\p{L}\p{N}]/gu, '').replace(/(\d)[A-Z]{3}$/, '$1'); // Freedom: номер счёта кончается кодом валюты (…1234KZT)
   return account === DASH ? '' : tail.length > 4 ? tail.slice(-4) : account;
 }
 
