@@ -650,7 +650,7 @@ async function commitImportUnlocked({ sheetsApi, preview, fileInfo = {}, now = n
           fileHash: identity.fileHash,
           fileSize: fileInfo.size ?? fileInfo.fileSize ?? null,
           importDate: state.createdAt, createdAt: state.createdAt,
-          parserVersion: fileInfo.parserVersion ?? null,
+          parserVersion: fileInfo.parserVersion ?? preview.info?.parserVersion ?? null,
           expected: {
             periodStart: preview.info?.periodStart,
             periodEnd: preview.info?.periodEnd,

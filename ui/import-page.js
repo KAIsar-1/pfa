@@ -81,7 +81,7 @@ export function detectBank(pages) {
     .flatMap((p) => (Array.isArray(p?.items) ? p.items : []).map((i) => i?.str ?? ''))
     .join(' ');
   if (/kaspi/i.test(text)) return 'Kaspi';
-  if (/фридом банк|freedom bank|super card/i.test(text)) return 'Freedom';
+  if (/фридом банк|freedom bank|super card|deposit card/i.test(text)) return 'Freedom';
   return 'Kaspi';
 }
 

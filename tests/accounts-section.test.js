@@ -373,7 +373,9 @@ test('оформление карточки: банк по названию, н�
 });
 
 test('Freedom: у счёта Freedom своё оформление карточки', () => {
-  assert.equal(cardStyle({ bank: 'Freedom', isCash: false }), 'freedom');
+  assert.equal(cardStyle({ bank: 'Freedom', isCash: false }), 'freedom-super', 'без выписки — Super Card');
+  assert.equal(cardStyle({ bank: 'Freedom', isCash: false, lastImport: { ParserVersion: 'freedom-supercard/1.1' } }), 'freedom-super');
+  assert.equal(cardStyle({ bank: 'Freedom', isCash: false, lastImport: { ParserVersion: 'freedom-deposit/1.1' } }), 'freedom-deposit');
   assert.equal(cardStyle({ bank: 'Kaspi', isCash: false }), 'kaspi');
   assert.equal(cardStyle({ bank: 'Halyk', isCash: false }), 'other');
 });

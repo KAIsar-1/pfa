@@ -36,9 +36,12 @@ function clean(s) { return String(s ?? '').replace(/\s+/g, ' ').trim(); }
 
 /** Extracts Freedom Super Card statement metadata from the cover page. */
 export function extractFreedomStatementInfo(pages, { layout } = {}) {
-  const info = { periodStart: null, periodEnd: null, accountNumber: null, closingBalance: null, currency: null, accounts: [], summaryByOperation: {} };
+  const info = { periodStart: null, periodEnd: null, accountNumber: null, closingBalance: null, currency: null, cardType: null, parserVersion: null, accounts: [], summaryByOperation: {} };
   const all = pages.flatMap((p) => groupTextItems(p.items, layout).map((l) => l.text));
   const text = all.join('\n');
+  // Карта Freedom: Super Card или Deposit card — от неё зависит вид карточки счёта.
+  info.cardType = /super\s*card/i.test(text) ? 'supercard' : /deposit\s*card|депозитн\S* карт/i.test(text) ? 'deposit' : null;
+  info.parserVersion = `freedom-${info.cardType ?? 'card'}/1.1`;
   const period = text.match(/за период\s+с\s+(\d{2}\.\d{2}\.\d{4})\s+по\s+(\d{2}\.\d{2}\.\d{4})/i);
   if (period) { info.periodStart = parseDate(period[1]); info.periodEnd = parseDate(period[2]); }
 

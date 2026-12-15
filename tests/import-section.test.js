@@ -1109,6 +1109,9 @@ test('U1: результат записи — карточка сразу под
   const [link] = byTag(result, 'a');
   assert.equal(link.textContent, 'Открыть операции');
   assert.equal(link.getAttribute('href'), '#operations');
+  const rows = byClassName(root, 'import-preview')[1];
+  assert.equal(rows.hidden, true, 'после записи список операций убран');
+  assert.equal(byClassName(root, 'import-rows').length, 0);
   api.destroy();
 });
 

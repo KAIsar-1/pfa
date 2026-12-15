@@ -580,6 +580,10 @@ export function mountImportSection({
         });
       }
       setStep(3);
+      // Записанные операции больше не нужны в предпросмотре: они есть в разделе «Операции».
+      clear(rowsBox);
+      rowsBox.hidden = true;
+      writeTitle.hidden = true;
       confirmButton.textContent = 'Записано';
       recent?.reload();
     } catch (error) {
@@ -598,6 +602,8 @@ export function mountImportSection({
   function renderResult(result) {
     clear(preview);
     clear(rowsBox);
+    rowsBox.hidden = false;
+    writeTitle.hidden = false;
     writeCard.hidden = false;
     setPicker(true);
     setStep(1);

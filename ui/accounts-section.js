@@ -28,7 +28,33 @@ export const BANK_STYLES = [
 /** Класс оформления карточки: наличные — свой, банк — из BANK_STYLES, иначе обычный. */
 export function cardStyle(view) {
   if (view.isCash) return 'cash';
-  return BANK_STYLES.find(([, test]) => test.test(view.bank ?? ''))?.[0] ?? 'other';
+  const style = BANK_STYLES.find(([, test]) => test.test(view.bank ?? ''))?.[0] ?? 'other';
+  // У Freedom две карты: Deposit card (бирюзовая) и Super Card (чёрная). Какая — пишет парсер в ParserVersion
+  // последней выписки; без неё — Super Card (пока поддержана только её выписка).
+  if (style === 'freedom') return /deposit/i.test(cell(view.lastImport?.ParserVersion)) ? 'freedom-deposit' : 'freedom-super';
+  return style;
+}
+
+const SVG_NS = 'http://www.w3.org/2000/svg';
+/** Эмблема Mastercard для чёрной карточки Super Card: два круга и их пересечение. */
+function mastercardMark(documentRef) {
+  const create = typeof documentRef.createElementNS === 'function' ? (tag) => documentRef.createElementNS(SVG_NS, tag) : (tag) => documentRef.createElement(tag);
+  const svg = create('svg');
+  svg.setAttribute('class', 'acc-brand');
+  svg.setAttribute('viewBox', '0 0 40 25');
+  svg.setAttribute('width', '40');
+  svg.setAttribute('height', '25');
+  svg.setAttribute('aria-hidden', 'true');
+  for (const [tag, attrs] of [
+    ['circle', { cx: '12.5', cy: '12.5', r: '12.5', fill: '#EB001B' }],
+    ['circle', { cx: '27.5', cy: '12.5', r: '12.5', fill: '#F79E1B' }],
+    ['path', { d: 'M20 4.98a12.5 12.5 0 0 1 0 15.04a12.5 12.5 0 0 1 0-15.04Z', fill: '#FF5F00' }],
+  ]) {
+    const node = create(tag);
+    for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
+    svg.append(node);
+  }
+  return svg;
 }
 
 /**
@@ -243,8 +269,11 @@ export function mountAccountsSection({ root, documentRef = document, windowRef =
       card.append(lines);
     }
     card.append(make('small', null, balanceNote(view)), flow);
+    const brand = cardStyle(view) === 'freedom-super' ? mastercardMark(documentRef) : null;
+    if (brand && !view.active) card.append(brand);
     if (view.active) {
       const actions = make('div', 'actions');
+      if (brand) actions.append(brand);
       const link = make('a', 'btn secondary', 'Операции');
       link.setAttribute('href', '#operations');
       link.setAttribute('aria-label', `Операции счёта «${view.label}»`);
