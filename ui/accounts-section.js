@@ -16,6 +16,22 @@ import { todayOf } from './cash-form.js';
 import { createOperationEditor } from './operation-editor.js';
 import { DASH, accountLabels, formatPlain, formatSigned, mergeRows, monthTitle, monthsOf, parseDate, toItem } from './operations-model.js';
 
+/**
+ * Оформление карточки счёта по банку. Новый банк — одна строка: [название класса, проверка названия банка].
+ * Цвета — в css/operations.css, правило .acc.bank-<класс>. Не подошёл ни один — обычная карточка (bank-other).
+ */
+export const BANK_STYLES = [
+  ['kaspi', /^kaspi/i],
+  ['halyk', /^halyk/i],
+  ['freedom', /^freedom/i],
+];
+
+/** Класс оформления карточки: наличные — свой, банк — из BANK_STYLES, иначе обычный. */
+export function cardStyle(view) {
+  if (view.isCash) return 'cash';
+  return BANK_STYLES.find(([, test]) => test.test(view.bank ?? ''))?.[0] ?? 'other';
+}
+
 const cell = (value) => (value == null ? '' : String(value));
 const cleanText = (value) => cell(value).replace(/\s+/g, ' ').trim();
 
@@ -164,11 +180,9 @@ export function mountAccountsSection({ root, documentRef = document, windowRef =
     return node;
   }
 
-  /** Счёт Kaspi (не наличные) — золотая шапка карточки. */
-  const isKaspi = (view) => !view.isCash && /^kaspi/i.test(view.bank ?? '');
 
   function accountCard(view) {
-    const card = make('article', `card acc${isKaspi(view) ? ' is-kaspi' : ''}${view.active ? '' : ' is-hidden-account'}`);
+    const card = make('article', `card acc bank-${cardStyle(view)}${view.active ? '' : ' is-hidden-account'}`);
     const opener = button('acc-open', undefined, () => openAccount(view.key));
     opener.setAttribute('aria-haspopup', 'dialog');
     openers.set(view.key, opener);
