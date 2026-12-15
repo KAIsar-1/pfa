@@ -13,19 +13,27 @@ const FIELD_TEXT = { Contains: 'Если в описании из выписки
 const MATCH_NOTES = { Exact: 'описание целиком', StartsWith: 'начало описания' };
 const cell = (value) => (value == null ? '' : String(value));
 const plain = ({ pattern, type, categoryId, isOn, match }) => ({ pattern, type, categoryId, isOn, match });
+const rulesText = (count) => `${count} ${count % 10 === 1 && count % 100 !== 11 ? 'правило' : [2, 3, 4].includes(count % 10) && ![12, 13, 14].includes(count % 100) ? 'правила' : 'правил'}`;
 
 export function mountRulesCard({ card, actions, dialogs, edit, editor, state, openFile = null }) {
   const { make, button } = dialogs;
   let rules = [];
-  const openers = new Map(); // id правила -> { main, input }
+  const openers = new Map(); // id правила -> кнопка правила
   const add = button('secondary', '+ Правило', () => open(null));
   add.setAttribute('aria-haspopup', 'dialog');
   const fromFile = button('secondary', 'Загрузить из файла', () => chooseFile());
   fromFile.setAttribute('aria-haspopup', 'dialog');
   actions.append(fromFile, add);
+  const search = make('input', 'field rule-search');
+  search.type = 'search';
+  search.placeholder = 'Найти правило';
+  search.setAttribute('aria-label', 'Найти правило');
+  search.setAttribute('autocomplete', 'off');
+  search.addEventListener('input', () => render());
   const list = make('div', 'rule-list');
   const broken = make('p', 'muted tiny');
-  card.append(list, broken);
+  card.append(search, list, broken);
+  let expanded = ''; // раскрыта одна категория: ключ группы
 
   /** Записать изменение; «Отменить» записывает обратное. */
   const store = (view, change, message) => edit.save(view, {
@@ -41,36 +49,63 @@ export function mountRulesCard({ card, actions, dialogs, edit, editor, state, op
     render();
   }
 
+  const groupKey = (rule) => (rule.type === 'Transfer' ? TRANSFER_RULE : rule.categoryId);
+  const groupTag = (key) => (key === TRANSFER_RULE ? make('span', 'cat', TRANSFER_TEXT) : edit.categoryTag(key));
+  const fold = (value) => cell(value).normalize('NFKC').toLocaleLowerCase('ru').replace(/ё/g, 'е');
+
+  /** Правила по категориям: сначала категории, где правил больше. Поиск показывает правила всех категорий сразу. */
   function render() {
     openers.clear();
-    list.replaceChildren(...(rules.length ? rules.map(ruleRow) : [make('p', 'muted', 'Правил пока нет.')]));
+    search.hidden = rules.length === 0;
+    if (!rules.length) { list.replaceChildren(make('p', 'muted', 'Правил пока нет.')); return; }
+    const query = fold(search.value).trim();
+    if (query) {
+      const found = rules.filter((rule) => fold(rule.pattern).includes(query));
+      list.replaceChildren(...(found.length ? found.map((rule) => ruleRow(rule, true)) : [make('p', 'muted', 'Ничего не нашлось.')]));
+      return;
+    }
+    const groups = new Map();
+    for (const rule of rules) groups.set(groupKey(rule), [...(groups.get(groupKey(rule)) ?? []), rule]);
+    const order = [...groups].sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0]));
+    list.replaceChildren(...order.map(([key, own]) => groupNode(key, own)));
   }
-  function ruleRow(rule) {
+
+  function groupNode(key, own) {
+    const box = make('div', 'rule-cat');
+    const isOpen = expanded === key;
+    const head = button('rule-cat-head', undefined, () => {
+      expanded = isOpen ? '' : key;
+      render();
+      openers.get(`group:${key}`)?.focus?.({ preventScroll: true });
+    });
+    head.setAttribute('aria-expanded', String(isOpen));
+    const off = own.filter((rule) => !rule.isOn).length;
+    const arrow = make('span', 'chev', isOpen ? '▴' : '▾');
+    arrow.setAttribute('aria-hidden', 'true');
+    head.append(groupTag(key), make('small', 'muted', `${rulesText(own.length)}${off ? `, выключено ${off}` : ''}`), arrow);
+    openers.set(`group:${key}`, head);
+    box.append(head);
+    if (isOpen) {
+      const inner = make('div', 'rule-cat-list');
+      inner.append(...own.map((rule) => ruleRow(rule, false)));
+      box.append(inner);
+    }
+    return box;
+  }
+
+  function ruleRow(rule, withTarget) {
     const row = make('div', 'rule-row');
     const main = button('rule-open', undefined, () => open(rule));
     main.setAttribute('aria-haspopup', 'dialog');
-    const target = make('span', 'rule-target');
-    target.append(make('span', 'muted', '→'), rule.type === 'Transfer' ? make('span', 'cat', TRANSFER_TEXT) : edit.categoryTag(rule.categoryId));
-    main.append(make('span', 'rule-text', rule.pattern), ...(MATCH_NOTES[rule.match] ? [make('small', null, MATCH_NOTES[rule.match])] : []), target);
-    const label = make('label', 'check is-option');
-    const input = make('input');
-    input.type = 'checkbox';
-    input.checked = rule.isOn;
-    input.setAttribute('aria-label', `Включено: ${rule.pattern}`);
-    input.addEventListener('change', () => toggle(rule, input.checked === true));
-    label.append(input, make('span', null, 'Включено'));
-    row.append(main, label);
-    openers.set(rule.id, { main, input });
+    main.append(make('span', 'rule-text', rule.pattern), ...(MATCH_NOTES[rule.match] ? [make('small', null, MATCH_NOTES[rule.match])] : []));
+    if (withTarget) {
+      const target = make('span', 'rule-target');
+      target.append(make('span', 'muted', '→'), groupTag(groupKey(rule)));
+      main.append(target);
+    }
+    row.append(main, ...(rule.isOn ? [] : [make('span', 'pill', 'выключено')]));
+    openers.set(rule.id, main);
     return row;
-  }
-
-  async function toggle(rule, isOn) {
-    list.inert = true; // пока идёт запись, другие галочки не нажимаются
-    const expected = plain(rule);
-    await store(null, { id: rule.id, expected, next: { ...expected, isOn } }, isOn ? 'Правило включено' : 'Правило выключено');
-    list.inert = false;
-    render(); // после ошибки галочка возвращается на место
-    openers.get(rule.id)?.input.focus?.({ preventScroll: true });
   }
 
   function open(rule) {
@@ -110,21 +145,28 @@ export function mountRulesCard({ card, actions, dialogs, edit, editor, state, op
     categoryWrap.append(make('span', null, 'Поставить категорию'), pick);
     sync();
 
+    const onLabel = make('label', 'check');
+    const onBox = make('input');
+    onBox.type = 'checkbox';
+    onBox.checked = rule?.isOn ?? true;
+    onLabel.append(onBox, make('span', null, 'Включено'));
+
     const submit = (view) => {
       const wrong = (message, node) => { view.say(message); node.focus?.(); };
       const text = pattern.value.replace(/\s+/g, ' ').trim();
       if (!text) { wrong('Введите текст из описания.', pattern); return; }
       if (!isPattern(text)) { wrong(`Нужно хотя бы ${PATTERN_MIN} буквы или цифры: короткий текст подойдёт к чужим операциям.`, pattern); return; }
       if (!category) { wrong('Выберите категорию.', pick); return; }
-      const next = { pattern: text, type: kind.value, categoryId: category, isOn: rule?.isOn ?? true, match };
+      const next = { pattern: text, type: kind.value, categoryId: category, isOn: onBox.checked === true, match };
+      expanded = groupKey(next); // после записи видна категория правила
       if (rules.some((other) => other.id !== rule?.id && ruleKey(other) === ruleKey(next))) { wrong('Правило с таким текстом уже есть.', pattern); return; }
       const expected = rule ? plain(rule) : null;
       if (expected && Object.keys(next).every((key) => next[key] === expected[key])) { view.close(); return; }
       store(view, rule ? { id: rule.id, expected, next } : { expected, next }, 'Правило сохранено');
     };
     dialogs.open({
-      title: rule ? 'Правило' : 'Новое правило', returnFocus: () => openers.get(rule?.id)?.main ?? add, focus: () => (rule ? null : pattern),
-      body: [textWrap, kindWrap, categoryWrap, make('p', 'muted tiny field-note', 'Большие и маленькие буквы и знаки препинания не важны. Если подходят два правила, сработает то, где текст длиннее. Правило расхода или дохода делает такой операцией и перевод из выписки.')],
+      title: rule ? 'Правило' : 'Новое правило', returnFocus: () => openers.get(rule?.id) ?? add, focus: () => (rule ? null : pattern),
+      body: [textWrap, kindWrap, categoryWrap, onLabel, make('p', 'muted tiny field-note', 'Большие и маленькие буквы и знаки препинания не важны. Если подходят два правила, сработает то, где текст длиннее. Правило расхода или дохода делает такой операцией и перевод из выписки.')],
       foot: (view) => [
         rule ? button('danger', 'Удалить', () => store(view, { id: rule.id, expected: plain(rule), next: null }, 'Правило удалено')) : button('secondary', 'Отмена', view.close),
         button('primary', 'Сохранить', () => submit(view)),
@@ -209,6 +251,7 @@ export function mountRulesCard({ card, actions, dialogs, edit, editor, state, op
       list.append(...group.rows.map((row) => {
         const item = make('li', row.skip ? 'muted' : null, row.pattern || '(пусто)');
         if (row.skip) item.append(make('small', null, ` — ${row.skip}`));
+        else if (row.lost) item.append(make('small', 'rule-lost', ' — «?» вместо буквы'));
         return item;
       }));
       details.append(list);
@@ -216,9 +259,16 @@ export function mountRulesCard({ card, actions, dialogs, edit, editor, state, op
       return box;
     };
     const nodes = groups.map(groupNode);
+    const lost = groups.reduce((sum, group) => sum + group.rows.filter((row) => row.lost && !row.skip).length, 0);
+    const lostNote = lost ? make('div', 'st wn') : null;
+    if (lostNote) {
+      lostNote.setAttribute('role', 'note');
+      lostNote.append(make('p', null, `В ${lost} ${lost % 10 === 1 && lost % 100 !== 11 ? 'строке' : 'строках'} вместо букв стоит «?». Так бывает, если файл сохранили не в UTF-8: казахские буквы теряются. Такие правила не найдут операции с этими буквами.`),
+        make('p', 'muted tiny', 'Лучше пересохраните файл в Excel как «CSV UTF-8» и загрузите снова. Можно и так: потом исправить текст в окне правила.'));
+    }
     dialogs.open({
       title: 'Загрузить правила из файла', kind: 'side', returnFocus: () => fromFile,
-      body: [summary, make('p', 'muted tiny', 'Правила сработают при загрузке новых выписок; уже записанные операции не изменятся. «Не доход и не расход» — перевод, он не попадёт в «Требуют проверки».'), ...nodes],
+      body: [summary, lostNote, make('p', 'muted tiny', 'Правила сработают при загрузке новых выписок; уже записанные операции не изменятся. «Не доход и не расход» — перевод, он не попадёт в «Требуют проверки».'), ...nodes],
       foot: (view) => {
         save = button('primary', '', () => send(view, groups));
         update();

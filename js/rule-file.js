@@ -83,7 +83,7 @@ export function guessTarget(oldName, mark, categories = []) {
 /**
  * Группы для окна проверки: одна группа — одна старая категория с отметкой.
  * Строка не попадает в правило, если текст короткий, такой текст уже был выше или правило уже есть в таблице.
- * @returns {Array<{ key, oldName, mark, target: { kind, name }, rows: Array<{ line, pattern, skip: string }> }>}
+ * @returns {Array<{ key, oldName, mark, target: { kind, name }, rows: Array<{ line, pattern, skip: string, lost: boolean }> }>}
  */
 export function groupRuleFile(rows, { categories = [], rules = [] } = {}) {
   const groups = new Map();
@@ -98,7 +98,8 @@ export function groupRuleFile(rows, { categories = [], rules = [] } = {}) {
     const kindKeys = ['Expense', 'Income', 'Transfer', ''].map((type) => ruleKey({ pattern: row.pattern, type }));
     const skip = short ? 'короткий текст' : seen.has(textKey) ? 'повтор' : kindKeys.some((one) => existing.has(one)) ? 'правило уже есть' : '';
     if (!short) seen.add(textKey);
-    group.rows.push({ line: row.line, pattern: row.pattern, skip });
+    // «?» вместо буквы: файл сохранили в кодировке без казахских букв, правило не найдёт операции с ними.
+    group.rows.push({ line: row.line, pattern: row.pattern, skip, lost: row.pattern.includes('?') });
   }
   return [...groups.values()].sort((a, b) => b.rows.length - a.rows.length || a.oldName.localeCompare(b.oldName, 'ru'));
 }

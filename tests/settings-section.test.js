@@ -99,23 +99,34 @@ test('«Настройки»: пустой список, проверки фор
   await ctx.saved();
   assert.equal(ctx.dialog(), null);
   assert.deepEqual(await ctx.rules(), [['APTEKA', 'Debit', 'health', true]]);
-  assert.match(plain(textOf(ctx.rulesRoot)), /APTEKA ?→ ?Здоровье/);
+  assert.match(plain(textOf(ctx.rulesRoot)), /Здоровье ?1 правило.*APTEKA/, 'категория нового правила раскрыта');
   await ctx.press('Отменить');
   assert.deepEqual(await ctx.rules(), []);
   assert.match(textOf(ctx.rulesRoot), /Правил пока нет\./);
 });
 
-test('правило: выключить, изменить вид операций, повтор текста, удалить', async () => {
-  const ctx = await setup({ rules: [rule('r1', 'APTEKA', 'health'), rule('r2', 'MAGNUM', 'food', { MatchType: 'Exact' })] });
-  const box = () => all(byClass(ctx.root, 'rule-row')[0], (n) => n.tagName === 'input')[0];
-  check(box(), false);
-  await ctx.saved();
-  assert.match(ctx.toast(), /Правило выключено/);
-  assert.equal((await ctx.rules())[0][3], false);
-  assert.equal(box().checked, false);
-  assert.match(textOf(byClass(ctx.root, 'rule-row')[1]), /описание целиком/);
+const openGroup = (ctx, name) => byClass(ctx.root, 'rule-cat-head').find((n) => textOf(n).includes(name)).click();
+const onBox = (ctx) => all(ctx.dialog(), (n) => n.tagName === 'input' && n.type === 'checkbox')[0];
+
+test('правило: список по категориям, выключить в окне, изменить вид операций, повтор текста, удалить', async () => {
+  const ctx = await setup({ rules: [rule('r1', 'APTEKA', 'health'), rule('r2', 'MAGNUM', 'food', { MatchType: 'Exact' }), rule('r3', 'APTEKA 24', 'health')] });
+  const heads = () => byClass(ctx.root, 'rule-cat-head').map((n) => plain(textOf(n)));
+  assert.deepEqual(heads(), ['Здоровье 2 правила ▾', 'Продукты 1 правило ▾'], 'сначала категория, где правил больше; всё свёрнуто');
+  assert.equal(byClass(ctx.root, 'rule-row').length, 0);
+  openGroup(ctx, 'Продукты');
+  assert.match(textOf(byClass(ctx.root, 'rule-row')[0]), /MAGNUM.*описание целиком/);
+  openGroup(ctx, 'Здоровье');
+  assert.deepEqual(byClass(ctx.root, 'rule-row').map((n) => textOf(n)), ['APTEKA', 'APTEKA 24'], 'раскрыта одна категория');
 
   byClass(ctx.root, 'rule-open')[0].click();
+  check(onBox(ctx), false);
+  await ctx.press('Сохранить');
+  assert.match(ctx.toast(), /Правило сохранено/);
+  assert.equal((await ctx.rules())[0][3], false);
+  assert.match(plain(textOf(ctx.rulesRoot)), /2 правила, выключено 1.*APTEKA ?выключено/);
+
+  byClass(ctx.root, 'rule-open')[0].click();
+  assert.equal(onBox(ctx).checked, false);
   ctx.input().value = 'magnum';
   ctx.button('Сохранить').click();
   assert.match(textOf(ctx.dialog()), /Правило с таким текстом уже есть\./);
@@ -126,26 +137,46 @@ test('правило: выключить, изменить вид операци
   await ctx.press('Сохранить');
   assert.deepEqual((await ctx.rules())[0], ['magnum', 'Credit', 'salary', false]);
 
-  byClass(ctx.root, 'rule-open')[1].click();
+  openGroup(ctx, 'Продукты');
+  byClass(ctx.root, 'rule-open')[0].click();
   const writes = ctx.server.writes().length;
   ctx.button('Сохранить').click();
   assert.deepEqual([ctx.dialog(), ctx.server.writes().length], [null, writes], 'без изменений форма просто закрывается');
-  byClass(ctx.root, 'rule-open')[1].click();
+  byClass(ctx.root, 'rule-open')[0].click();
   await ctx.press('Удалить');
   assert.match(ctx.toast(), /Правило удалено/);
-  assert.equal((await ctx.rules()).length, 1);
+  assert.equal((await ctx.rules()).length, 2);
 });
 
-test('сбой записи: галочка возвращается, «Повторить» доводит то же действие', async () => {
+test('поиск: правила всех категорий сразу, с категорией; ничего не нашлось', async () => {
+  const ctx = await setup({ rules: [rule('r1', 'APTEKA', 'health'), rule('r2', 'Аптека Ёлка', 'food'), rule('r3', 'MAGNUM', 'food')] });
+  const field = all(ctx.rulesRoot, (n) => n.tagName === 'input' && n.type === 'search')[0];
+  field.value = 'аптека ел';
+  fire(field, 'input');
+  assert.deepEqual(byClass(ctx.root, 'rule-row').map((n) => plain(textOf(n))), ['Аптека Ёлка → Продукты']);
+  field.value = 'apt';
+  fire(field, 'input');
+  assert.deepEqual(byClass(ctx.root, 'rule-row').map((n) => plain(textOf(n))), ['APTEKA → Здоровье']);
+  field.value = 'нет такого';
+  fire(field, 'input');
+  assert.match(textOf(ctx.rulesRoot), /Ничего не нашлось\./);
+  field.value = '';
+  fire(field, 'input');
+  assert.equal(byClass(ctx.root, 'rule-cat-head').length, 2);
+});
+
+test('сбой записи: правило не меняется, «Повторить» доводит то же действие', async () => {
   const ctx = await setup({ rules: [rule('r1', 'APTEKA', 'health')] });
-  const box = () => all(byClass(ctx.root, 'rule-row')[0], (n) => n.tagName === 'input')[0];
   ctx.control.fail = (url, init) => (init?.method === 'POST' && url.includes('/values:batchUpdate') ? Promise.resolve({ ok: false, status: 503, json: async () => ({}) }) : null);
-  check(box(), false);
+  openGroup(ctx, 'Здоровье');
+  byClass(ctx.root, 'rule-open')[0].click();
+  check(onBox(ctx), false);
+  ctx.button('Сохранить').click();
   await ctx.saved();
-  assert.equal(box().checked, true);
+  assert.equal((await ctx.rules())[0][3], true);
   ctx.control.fail = null;
   await ctx.press('Повторить');
-  assert.equal(box().checked, false);
+  assert.equal((await ctx.rules())[0][3], false);
   assert.equal((await ctx.sheet('ChangeLog')).length, 1);
 });
 
@@ -342,7 +373,7 @@ test('из файла: окно показывает старые категор
   assert.deepEqual(byText['Друг А.'], [null, 'TRANSFER']);
   assert.deepEqual(byText['кэшбек'], ['Credit', idOf('Премия и бонусы')]);
   assert.deepEqual(byText['LAVKA KOFE'], ['Debit', 'cafe']);
-  assert.match(plain(textOf(ctx.rulesRoot)), /Друг А\. → Не доход и не расход/);
+  assert.match(plain(textOf(ctx.rulesRoot)), /Не доход и не расход ?1 правило/);
   await ctx.press('Отменить', ctx.root);
   assert.deepEqual((await ctx.rules()).map(([pattern]) => pattern), ['APTEKA 7']);
 });
@@ -361,4 +392,13 @@ test('правило «не доход и не расход» в форме: к�
   ctx.choose(all(ctx.dialog(), (n) => n.tagName === 'select')[0], 'Transfer');
   await ctx.press('Сохранить');
   assert.deepEqual(await ctx.rules(), [['Перевод другу', null, 'TRANSFER', true]]);
+});
+
+test('из файла: «?» вместо букв — предупреждение и пометка у строки', async () => {
+  const ctx = await setup({ openFile: async () => ({ name: 'q.csv', bytes: new TextEncoder().encode('?алтай А.;Друзья;Перевод\nLAVKA;Кафе;') }) });
+  await ctx.press('Загрузить из файла');
+  const text = plain(textOf(ctx.dialog()));
+  assert.match(text, /В 1 строке вместо букв стоит «\?»/);
+  assert.match(text, /CSV UTF-8/);
+  assert.match(text, /\?алтай А\. — «\?» вместо буквы/);
 });
