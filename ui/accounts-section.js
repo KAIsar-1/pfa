@@ -65,12 +65,22 @@ function mastercardMark(documentRef) {
  */
 export const MULTI_CURRENCY_BANKS = /^freedom/i;
 export function groupMultiCurrency(views) {
-  const byBank = new Map();
+  // Одна карта = счета, записанные из одного файла выписки (тот же FileHash последнего импорта).
+  // Так у владельца Super Card и Deposit card — две разные карточки, хотя банк один.
+  // Если у банка по одному счёту на валюту — это одна карта. Если тенговых счетов несколько (Super Card и
+  // Deposit card), одна карта — счета, записанные из одного файла выписки (тот же FileHash последнего импорта).
+  const perBank = new Map();
   for (const view of views) {
     if (view.isCash || !view.active || !MULTI_CURRENCY_BANKS.test(view.bank ?? '')) continue;
-    const list = byBank.get(view.bank) ?? [];
-    list.push(view);
-    byBank.set(view.bank, list);
+    perBank.set(view.bank, [...(perBank.get(view.bank) ?? []), view]);
+  }
+  const byBank = new Map();
+  for (const [bank, list] of perBank) {
+    if (new Set(list.map((v) => v.currency)).size === list.length) { byBank.set(bank, list); continue; }
+    for (const view of list) {
+      const group = `${bank}|${cell(view.lastImport?.FileHash) || view.key}`;
+      byBank.set(group, [...(byBank.get(group) ?? []), view]);
+    }
   }
   const extras = new Map(); // ключ основного счёта -> остальные счета банка
   const hidden = new Set();

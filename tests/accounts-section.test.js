@@ -404,3 +404,10 @@ test('Счета: где больше денег, тот выше; подпис�
   assert.deepEqual(names, ['Наличные', 'Kaspi ·· 9001', 'Kaspi *4110'], 'по остатку: 90 000 > 70 000 > 50 000');
   ctx.section.destroy();
 });
+
+test('Freedom: две карты (Super Card с долларами и Deposit card) — группируются по файлу выписки', () => {
+  const v = (key, currency, hash) => ({ key, bank: 'Freedom', currency, isCash: false, active: true, lastImport: { FileHash: hash } });
+  const { cards, extras } = groupMultiCurrency([v('super-kzt', 'KZT', 'h1'), v('super-usd', 'USD', 'h1'), v('deposit', 'KZT', 'h2')]);
+  assert.deepEqual(cards.map((c) => c.key), ['super-kzt', 'deposit']);
+  assert.deepEqual(extras.get('super-kzt').map((c) => c.key), ['super-usd']);
+});
