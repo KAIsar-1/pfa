@@ -366,7 +366,7 @@ test('каркас: «Счета» — ссылка меню; «Операции
 
 test('оформление карточки: банк по названию, наличные отдельно, неизвестный банк — обычное', () => {
   assert.equal(cardStyle({ bank: 'Kaspi' }), 'kaspi');
-  assert.equal(cardStyle({ bank: 'Halyk Bank' }), 'halyk');
+  assert.equal(cardStyle({ bank: 'Halyk Bank' }), 'other', 'свой вид — вместе с парсером банка');
   assert.equal(cardStyle({ bank: 'Kaspi', isCash: true }), 'cash');
   assert.equal(cardStyle({ bank: 'Неизвестный' }), 'other');
   assert.equal(cardStyle({}), 'other');

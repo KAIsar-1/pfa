@@ -17,13 +17,11 @@ import { createOperationEditor } from './operation-editor.js';
 import { DASH, accountLabels, formatPlain, formatSigned, mergeRows, monthTitle, monthsOf, parseDate, toItem } from './operations-model.js';
 
 /**
- * Оформление карточки счёта по банку. Новый банк — одна строка: [название класса, проверка названия банка].
- * Цвета — в css/operations.css, правило .acc.bank-<класс>. Не подошёл ни один — обычная карточка (bank-other).
+ * Оформление карточки счёта по банку. Новый банк (вместе с его парсером) — одна строка: [класс, проверка названия банка]
+ * и одно правило .acc.bank-<класс> в css/operations.css. Не подошёл ни один — обычная карточка (bank-other).
  */
 export const BANK_STYLES = [
   ['kaspi', /^kaspi/i],
-  ['halyk', /^halyk/i],
-  ['freedom', /^freedom/i],
 ];
 
 /** Класс оформления карточки: наличные — свой, банк — из BANK_STYLES, иначе обычный. */
