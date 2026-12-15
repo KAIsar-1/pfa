@@ -389,7 +389,36 @@ export async function stableUuid(text) {
 // Node) the import runs unlocked, as before.
 export const IMPORT_LOCK_NAME = 'pfa-import-commit';
 
+/**
+ * Freedom (multi-currency card): one PDF holds operations of several accounts (KZT, USD).
+ * preview.parts has one preview per account; each is written as its own import (own ImportLog row,
+ * Bank + AccountID + FileHash), one after another. A retry after a failure finds the parts already
+ * written as completed and goes on with the rest.
+ */
 export async function commitImport(options = {}) {
+  const parts = options.preview?.parts;
+  if (Array.isArray(parts) && parts.length > 1) {
+    const results = [];
+    for (const part of parts) {
+      results.push(await commitImportPart({ ...options, preview: part, fileInfo: { ...(options.fileInfo ?? {}), accountId: part.info?.accountNumber } }));
+    }
+    const sum = (key) => results.reduce((total, r) => total + (Number(r[key]) || 0), 0);
+    return {
+      importId: results[0].importId,
+      importIds: results.map((r) => r.importId),
+      importStatus: results.every((r) => r.importStatus === 'Completed') ? 'Completed'
+        : results.every((r) => ['Completed', 'CompletedWithWarnings'].includes(r.importStatus)) ? 'CompletedWithWarnings' : results.find((r) => !['Completed', 'CompletedWithWarnings'].includes(r.importStatus)).importStatus,
+      importedCount: sum('importedCount'), duplicateCount: sum('duplicateCount'),
+      possibleDuplicateCount: sum('possibleDuplicateCount'), supersededCount: sum('supersededCount'), categorizedCount: sum('categorizedCount'),
+      ruleWarning: results.find((r) => r.ruleWarning)?.ruleWarning ?? null,
+      alreadyCompleted: results.every((r) => r.alreadyCompleted === true) || undefined,
+      parts: results,
+    };
+  }
+  return commitImportPart(options);
+}
+
+async function commitImportPart(options = {}) {
   const locks = 'locks' in options ? options.locks : globalThis.navigator?.locks;
   if (!locks || typeof locks.request !== 'function') return commitImportUnlocked(options);
   let entered = false;

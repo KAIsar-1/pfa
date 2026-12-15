@@ -13,7 +13,8 @@ export function classifyFreedomOperation(row) {
     return 'Expense';
   }
   if (label === 'Пополнение') {
-    if (/между своими счетами|перевод вклада/.test(details)) return 'Transfer';
+    // Свои деньги: между своими счетами, со вклада, вывод своих средств с брокерского счёта.
+    if (/между своими счетами|перевод вклада|own funds|withdrawal of client|cpsid/.test(details)) return 'Transfer';
     return 'Income';
   }
   if (label === 'Платеж') return row.Direction === 'Debit' ? 'Expense' : null;
@@ -25,12 +26,18 @@ export function classifyFreedomOperation(row) {
     return row.Direction === 'Credit' ? 'Income' : 'Expense';
   }
   if (label === 'Перевод') {
-    if (/брокерск|брокерского счета|пополнения брокерского/.test(details)) return 'Investment';
+    if (/брокерск|nfbracc/.test(details)) return 'Investment';
     return 'Transfer';
   }
   return null;
 }
 
+/**
+ * Freedom statement -> PFA records. A multi-currency card puts operations of all its accounts
+ * (KZT, USD, …) in one table; each operation goes to the account of its currency from the cover.
+ * Result: parsed (all accounts), accounts[] with expected values per account, and expected for the
+ * whole file (used when there is only the KZT account).
+ */
 export function parseFreedomStatement(pages) {
   const info = extractFreedomStatementInfo(pages);
   const missing = ['accountNumber', 'periodStart', 'periodEnd', 'closingBalance']
@@ -38,42 +45,60 @@ export function parseFreedomStatement(pages) {
   if (missing.length) throw new Error(`Не удалось прочитать данные шапки выписки Freedom Bank: ${missing.join(', ')}. Импорт остановлен.`);
 
   const result = parseFreedomPages(pages);
+  const accountOf = new Map(info.accounts.map((a) => [a.currency, a]));
   const parsed = [], unmapped = [];
+  const warnings = [...result.warnings];
   for (const row of result.transactions) {
+    const account = accountOf.get(row.Currency);
+    if (!account) {
+      warnings.push({ page: row.SourcePage, code: 'UNSUPPORTED_CURRENCY', currency: row.Currency, sourceText: row.SourceText,
+        message: `Операция в валюте ${row.Currency}, а счёта в этой валюте в шапке выписки нет.` });
+      continue;
+    }
     const type = classifyFreedomOperation(row);
     if (!type) {
       unmapped.push({ sourceRowNumber: row.SourceRowNumber, sourceOperationType: row.SourceOperationType });
       continue;
     }
     parsed.push({
-      bank: 'Freedom', accountId: info.accountNumber, date: row.Date, time: null,
+      bank: 'Freedom', accountId: account.accountNumber, date: row.Date, time: null,
       amount: row.Amount, currency: row.Currency, direction: row.Direction,
       type, description: row.Description, sourceTransactionId: null,
     });
   }
 
-  // Итоги шапки по типам операций — единственная сверка, которую даёт эта выписка.
-  // «Сумма в обработке» сверяется с отложенными строками; тип, который есть в таблице,
-  // но не указан в шапке, тоже считается расхождением.
-  // «Сумма в обработке» в шапке печатается без знака: сверяем по модулю и только если она там есть.
+  // Cover totals are in ₸ for the whole card: operations in another currency are converted by the
+  // bank at its own rate, which the statement does not print. A label whose difference is exactly a
+  // foreign total times one common rate (±1 ₸ per operation) is explained by that conversion.
   const pendingAbs = result.pendingRows.reduce((s, r) => s + r.AmountMinor, 0);
-  const actualByOperation = { ...result.totalsByOperation };
+  const actualByOperation = { ...(result.totalsByCurrency.KZT ?? {}) };
   const expectedByOperation = { ...info.summaryByOperation };
   if ('Сумма в обработке' in expectedByOperation) {
     expectedByOperation['Сумма в обработке'] = Math.abs(expectedByOperation['Сумма в обработке']);
     actualByOperation['Сумма в обработке'] = pendingAbs;
   }
+  const foreign = Object.keys(result.totalsByCurrency).filter((c) => c !== 'KZT' && accountOf.has(c));
+  const foreignTotals = foreign.length === 1 ? result.totalsByCurrency[foreign[0]] : {};
+  const foreignCount = {};
+  for (const row of result.transactions) if (row.Currency === foreign[0]) foreignCount[row.SourceOperationType] = (foreignCount[row.SourceOperationType] ?? 0) + 1;
   const summaryMissing = Object.keys(info.summaryByOperation).length === 0;
-  const summaryMismatches = [];
+  const differences = [];
   if (!summaryMissing) {
-    const labels = new Set([...Object.keys(expectedByOperation), ...Object.keys(actualByOperation)]);
+    const labels = new Set([...Object.keys(expectedByOperation), ...Object.keys(actualByOperation), ...Object.keys(foreignTotals)]);
     for (const label of labels) {
       const expectedMinor = expectedByOperation[label] ?? null;
-      const actualMinor = actualByOperation[label] ?? (expectedMinor === 0 ? 0 : null);
-      if (expectedMinor !== actualMinor) summaryMismatches.push({ operation: label, expectedMinor, actualMinor });
+      const actualMinor = actualByOperation[label] ?? (expectedMinor === null ? null : 0);
+      if (expectedMinor !== actualMinor) differences.push({ operation: label, expectedMinor, actualMinor });
     }
   }
-  const warnings = [...result.warnings];
+  const withForeign = differences.filter((d) => d.expectedMinor !== null && foreignTotals[d.operation]);
+  const base = withForeign.sort((a, b) => Math.abs(foreignTotals[b.operation]) - Math.abs(foreignTotals[a.operation]))[0];
+  const rate = base ? (base.expectedMinor - base.actualMinor) / foreignTotals[base.operation] : null;
+  const explained = (d) => rate > 0 && d.expectedMinor !== null && foreignTotals[d.operation]
+    && Math.abs(d.expectedMinor - d.actualMinor - rate * foreignTotals[d.operation]) <= 100 * foreignCount[d.operation];
+  const summaryMismatches = differences.filter((d) => !explained(d));
+  const convertedOperations = differences.filter(explained).map((d) => d.operation);
+
   for (const mismatch of summaryMismatches) warnings.push({
     code: 'SUMMARY_MISMATCH', ...mismatch,
     message: `Итог «${mismatch.operation}» не совпадает с суммой извлечённых операций.`,
@@ -82,20 +107,23 @@ export function parseFreedomStatement(pages) {
     code: 'PENDING_OPERATIONS_EXCLUDED', count: result.pendingRows.length,
     message: 'Операции в обработке исключены из импорта до подтверждения банком.',
   });
-  // This Freedom PDF prints a closing balance and category totals, but no opening
-  // balance or independent debit/credit totals. Do not claim full reconciliation.
-  warnings.push({
-    code: 'INCOMPLETE_BALANCE_RECONCILIATION',
-    message: 'В выписке отсутствует начальный остаток. Автоматическая сверка конечного баланса невозможна.',
-  });
 
+  const unrecognizedRowCount = warnings.filter((w) => ['UNPARSED_TRANSACTION_LINE', 'UNSUPPORTED_CURRENCY'].includes(w.code)).length + unmapped.length;
   const expected = {
     periodStart: info.periodStart, periodEnd: info.periodEnd,
     closingBalance: info.closingBalance,
-    unrecognizedRowCount: result.warnings.length + unmapped.length,
+    unrecognizedRowCount,
     summaryMismatches,
     summaryMissing,
     reconciliationComplete: false,
   };
-  return { parsed, expected, info, unmapped, warnings, summaryMismatches, rows: result.transactions, pendingRows: result.pendingRows, summary: result.summary, totalsByOperation: result.totalsByOperation };
+  // Accounts that have operations in this file (an empty EUR account is not shown). The KZT account
+  // carries the checks of the whole file; others only their own balance and period.
+  const used = new Set(parsed.map((p) => p.currency));
+  const accounts = info.accounts.filter((a) => used.has(a.currency)).sort((a, b) => Number(b.currency === 'KZT') - Number(a.currency === 'KZT')).map((a) => ({
+    ...a,
+    expected: a.currency === 'KZT' ? expected : { periodStart: info.periodStart, periodEnd: info.periodEnd, closingBalance: a.closingBalance, unrecognizedRowCount: 0, reconciliationComplete: false },
+  }));
+  return { parsed, expected, info, accounts, unmapped, warnings, summaryMismatches, convertedOperations, rate,
+    rows: result.transactions, pendingRows: result.pendingRows, summary: result.summary, totalsByOperation: result.totalsByOperation };
 }

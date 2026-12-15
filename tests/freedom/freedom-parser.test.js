@@ -84,7 +84,7 @@ test('Freedom: итоги шапки совпали — можно записа�
   assert.ok(report.checks.some((c) => c.code === 'RECONCILIATION_INCOMPLETE' && c.severity === 'warning'));
 });
 
-test('Freedom: итог по типу не совпал или тип не указан в шапке — запись заблокирована', () => {
+test('Freedom: итог по типу не совпал или тип не указан в шапке — предупреждение, запись не запрещена', () => {
   const pages = [
     { pageNumber: 1, items: cover(['Перевод -300.00₸', 'Покупка -99.00₸']) },
     rowsPage([
@@ -96,8 +96,8 @@ test('Freedom: итог по типу не совпал или тип не ук�
   const out = parseFreedomStatement(pages);
   assert.deepEqual(out.summaryMismatches.map((m) => m.operation).sort(), ['Покупка', 'Пополнение']);
   const report = validateImport(out.parsed.map(normalizeTransaction), out.expected);
-  assert.equal(report.canAutoComplete, false);
-  assert.ok(report.checks.some((c) => c.code === 'SOURCE_SUMMARY_MISMATCH' && c.severity === 'error'));
+  assert.equal(report.canAutoComplete, true, 'решение владельца: расхождение итогов не запрещает запись');
+  assert.ok(report.checks.some((c) => c.code === 'SOURCE_SUMMARY_MISMATCH' && c.severity === 'warning'));
 });
 
 test('Freedom: без итогов в шапке сверить нечем — запись заблокирована', () => {
@@ -190,4 +190,55 @@ test('Freedom: платёж, снятие наличных и операции �
   assert.equal(c('Другое', 'Credit', 'Назначение:Выплата вклада по Договору'), 'Transfer');
   assert.equal(c('Другое', 'Debit', 'Назначение:Прием вклада по договору'), 'Transfer');
   assert.equal(c('Другое', 'Credit', 'Исполнение платежного документа'), 'Income');
+});
+
+const FAKE_USD = 'KZ00FAKE000000000USD';
+const multiCover = (summary) => [
+  item('Выписка по карте Super Card', 20, 800),
+  item('за период с 01.09.2026 по 25.10.2026', 20, 780),
+  item(`${FAKE_ACCOUNT} KZT 1,000.00 ₸`, 20, 740),
+  item(`Номер карты: **0000 ${FAKE_USD} USD 7.00 $`, 20, 720),
+  ...summary.map((line, i) => item(line, 300, 600 - i * 20)),
+];
+const multiPages = (summary) => [
+  { pageNumber: 1, items: multiCover(summary) },
+  rowsPage([
+    ['15.10.2026', '-300.00 ₸', 'KZT', 'Перевод', 'Между своими счетами'],
+    ['15.10.2026', '+2.00 $', 'USD', 'Пополнение', 'Между своими счетами по курсу 150'],
+    ['16.10.2026', '-50.00 ₸', 'KZT', 'Покупка', 'MAGAZIN'],
+    ['17.10.2026', '+10.00 $', 'USD', 'Пополнение', "Withdrawal of client's own funds"],
+  ]),
+];
+
+test('Freedom мультивалютная: операции в долларах идут на долларовый счёт из шапки', () => {
+  // В шапке итоги в тенге: доллары пересчитаны банком по одному курсу (здесь 100 ₸ за доллар).
+  const out = parseFreedomStatement(multiPages(['Перевод -300.00₸', 'Пополнение +1,200.00₸', 'Покупка -50.00₸']));
+  assert.deepEqual(out.accounts.map((a) => [a.currency, a.accountNumber, a.closingBalance]), [['KZT', FAKE_ACCOUNT, '1000.00'], ['USD', FAKE_USD, '7.00']]);
+  assert.deepEqual(out.parsed.map((p) => [p.currency, p.accountId, p.type]), [
+    ['KZT', FAKE_ACCOUNT, 'Transfer'], ['USD', FAKE_USD, 'Transfer'], ['KZT', FAKE_ACCOUNT, 'Expense'], ['USD', FAKE_USD, 'Transfer'],
+  ]);
+  assert.deepEqual(out.convertedOperations, ['Пополнение'], 'разница по пополнениям объяснена пересчётом долларов');
+  assert.deepEqual(out.summaryMismatches, []);
+  assert.equal(out.expected.unrecognizedRowCount, 0);
+});
+
+test('Freedom мультивалютная: валюта без счёта в шапке не записывается молча', () => {
+  const pages = multiPages([]);
+  pages[1].items.push(...tx('18.10.2026', '-1.00 €', 'EUR', 'Покупка', 'SHOP', 600));
+  const out = parseFreedomStatement(pages);
+  assert.ok(out.warnings.some((w) => w.code === 'UNSUPPORTED_CURRENCY' && w.currency === 'EUR'));
+  assert.equal(out.expected.unrecognizedRowCount, 1);
+});
+
+test('Freedom мультивалютная: предпросмотр делится по счетам, сводный отчёт и итоги каждого счёта', async () => {
+  let n = 0;
+  const preview = await buildPreview(multiPages(['Перевод -300.00₸', 'Пополнение +1,200.00₸', 'Покупка -50.00₸']), { importId: 'imp-main', idFactory: () => `id-${++n}` });
+  assert.equal(preview.parts.length, 2);
+  assert.deepEqual(preview.parts.map((p) => [p.currency, p.info.accountNumber, p.info.closingBalance, p.drafts.length]), [['KZT', FAKE_ACCOUNT, '1000.00', 2], ['USD', FAKE_USD, '7.00', 2]]);
+  assert.equal(preview.parts[0].importId, 'imp-main');
+  assert.notEqual(preview.parts[1].importId, 'imp-main');
+  assert.equal(preview.report.canAutoComplete, true);
+  assert.equal(preview.report.totals.count, 4);
+  assert.ok(!preview.report.checks.some((c) => c.code === 'MIXED_CURRENCIES'), 'валюты сверяются по счетам, не вместе');
+  assert.deepEqual(preview.accounts.map((a) => [a.currency, a.count, a.credit, a.debit]), [['KZT', 2, 0, 35000], ['USD', 2, 1200, 0]]);
 });

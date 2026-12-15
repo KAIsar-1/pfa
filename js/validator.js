@@ -109,7 +109,9 @@ export function validateImport(transactions, expected = {}) {
     fail('SOURCE_SUMMARY_MISSING', 'error', 'В шапке выписки не найдены итоги по типам операций: сверить нечем');
   }
   if (Array.isArray(expected.summaryMismatches) && expected.summaryMismatches.length) {
-    fail('SOURCE_SUMMARY_MISMATCH', 'error',
+    // Решение владельца (15.12.2026): расхождение итогов шапки — предупреждение, не запрет.
+    // Главная проверка — ни одна строка выписки не потеряна (UNRECOGNIZED_ROWS).
+    fail('SOURCE_SUMMARY_MISMATCH', 'warning',
       `Итоги по типам операций не совпадают с шапкой выписки: ${expected.summaryMismatches.map((m) => m.operation).join(', ')}`,
       null, expected.summaryMismatches.length);
   }

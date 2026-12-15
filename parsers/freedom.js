@@ -36,24 +36,28 @@ function clean(s) { return String(s ?? '').replace(/\s+/g, ' ').trim(); }
 
 /** Extracts Freedom Super Card statement metadata from the cover page. */
 export function extractFreedomStatementInfo(pages, { layout } = {}) {
-  const info = { periodStart: null, periodEnd: null, accountNumber: null, closingBalance: null, currency: null, summaryByOperation: {} };
+  const info = { periodStart: null, periodEnd: null, accountNumber: null, closingBalance: null, currency: null, accounts: [], summaryByOperation: {} };
   const all = pages.flatMap((p) => groupTextItems(p.items, layout).map((l) => l.text));
   const text = all.join('\n');
-  const accountMatch = text.match(/(KZ[A-Z0-9]{18,})\s+KZT\s+([\d,]+\.\d{2})\s*₸?/i);
-  if (accountMatch) { info.accountNumber = accountMatch[1]; info.closingBalance = Number(accountMatch[2].replace(/,/g, '')).toFixed(2); info.currency = 'KZT'; }
   const period = text.match(/за период\s+с\s+(\d{2}\.\d{2}\.\d{4})\s+по\s+(\d{2}\.\d{2}\.\d{4})/i);
   if (period) { info.periodStart = parseDate(period[1]); info.periodEnd = parseDate(period[2]); }
 
-  // The statement may contain several account currencies. Select the KZT account row,
-  // because the transaction table in this statement is denominated in KZT.
-  for (const page of pages) {
-    const lines = groupTextItems(page.items, layout);
-    for (const line of lines) {
-      const joined = line.cells.map(c => c.text).join(' | ');
-      const m = joined.match(/(KZ[A-Z0-9]{18,})\s*\|?\s*KZT\s*\|?\s*([\d,]+\.\d{2})\s*₸?/i);
-      if (m) { info.accountNumber = m[1]; info.closingBalance = Number(m[2].replace(/,/g, '')).toFixed(2); info.currency = 'KZT'; }
+  // A multi-currency card has one account per currency on the cover: «KZ…KZT KZT 1,000.00 ₸»,
+  // «KZ…USD USD 10.00 $». The main (KZT) account stays in accountNumber/closingBalance.
+  const seen = new Set();
+  for (const page of pages.slice(0, 2)) {
+    for (const line of groupTextItems(page.items, layout)) {
+      const joined = line.cells.map((c) => c.text).join(' ');
+      for (const m of joined.matchAll(/(KZ[A-Z0-9]{16,})\s+([A-Z]{3})\s+([\d,]+\.\d{2})/g)) {
+        const [, accountNumber, currency, amount] = m;
+        if (seen.has(currency)) continue;
+        seen.add(currency);
+        info.accounts.push({ currency, accountNumber, closingBalance: Number(amount.replace(/,/g, '')).toFixed(2) });
+      }
     }
   }
+  const main = info.accounts.find((a) => a.currency === 'KZT');
+  if (main) { info.accountNumber = main.accountNumber; info.closingBalance = main.closingBalance; info.currency = 'KZT'; }
 
   // The cover's summary is informational and can be reconciled by source operation label.
   const labels = ['Платеж', 'Перевод', 'Покупка', 'Снятие', 'Платеж по кредиту', 'Пополнение', 'Сумма в обработке', 'Погашение', 'Овердрафт', 'Другое'];
@@ -145,10 +149,6 @@ export function parseFreedomPages(pages, { layout } = {}) {
         warnings.push({ page, code: 'UNPARSED_TRANSACTION_LINE', sourceText });
         continue;
       }
-      if (currency !== 'KZT') {
-        warnings.push({ page, code: 'UNSUPPORTED_CURRENCY', currency, sourceText });
-        continue;
-      }
       const row = {
         SourceRowNumber: null, SourcePage: page, Date: date, Amount: amount.amount,
         AmountMinor: amount.amountMinor, Currency: currency, Direction: amount.direction,
@@ -163,11 +163,16 @@ export function parseFreedomPages(pages, { layout } = {}) {
   rows.forEach((r, i) => { r.SourceRowNumber = i + 1; });
   pendingRows.forEach((r, i) => { r.SourceRowNumber = i + 1; });
   if (!rows.length) throw new Error('Заголовок найден, но завершённые операции не распознаны.');
-  const totalsByOperation = {};
-  for (const row of rows) totalsByOperation[row.SourceOperationType] = (totalsByOperation[row.SourceOperationType] ?? 0) + (row.Direction === 'Debit' ? -row.AmountMinor : row.AmountMinor);
+  // Totals by source label for each currency; totalsByOperation keeps the KZT ones.
+  const totalsByCurrency = {};
+  for (const row of rows) {
+    const bucket = (totalsByCurrency[row.Currency] ??= {});
+    bucket[row.SourceOperationType] = (bucket[row.SourceOperationType] ?? 0) + (row.Direction === 'Debit' ? -row.AmountMinor : row.AmountMinor);
+  }
+  const totalsByOperation = { ...(totalsByCurrency.KZT ?? {}) };
   return {
     bank: 'Freedom', accountType: 'Super Card', parserVersion: '1.0.0', transactions: rows,
-    pendingRows, totalsByOperation,
+    pendingRows, totalsByOperation, totalsByCurrency,
     summary: {
       transactionCount: rows.length,
       credits: round2(rows.filter(r => r.Direction === 'Credit').reduce((s, r) => s + r.AmountMinor, 0) / 100),

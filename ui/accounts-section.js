@@ -31,6 +31,32 @@ export function cardStyle(view) {
   return BANK_STYLES.find(([, test]) => test.test(view.bank ?? ''))?.[0] ?? 'other';
 }
 
+/**
+ * Мультивалютная карта (вариант А, решение владельца 15.12.2026): счета одного банка в разных валютах
+ * показываются одной карточкой — основной счёт (₸) крупно, остальные строками ниже, мельче.
+ * Только для банков с мультивалютной картой (MULTI_CURRENCY_BANKS) и только если в банке ровно по одному
+ * счёту на валюту; иначе каждый счёт — своя карточка, как раньше.
+ */
+export const MULTI_CURRENCY_BANKS = /^freedom/i;
+export function groupMultiCurrency(views) {
+  const byBank = new Map();
+  for (const view of views) {
+    if (view.isCash || !view.active || !MULTI_CURRENCY_BANKS.test(view.bank ?? '')) continue;
+    const list = byBank.get(view.bank) ?? [];
+    list.push(view);
+    byBank.set(view.bank, list);
+  }
+  const extras = new Map(); // ключ основного счёта -> остальные счета банка
+  const hidden = new Set();
+  for (const list of byBank.values()) {
+    if (list.length < 2 || new Set(list.map((v) => v.currency)).size !== list.length) continue;
+    const [main, ...rest] = [...list].sort((a, b) => Number(b.currency === 'KZT') - Number(a.currency === 'KZT') || (a.currency < b.currency ? -1 : 1));
+    extras.set(main.key, rest);
+    for (const view of rest) hidden.add(view.key);
+  }
+  return { cards: views.filter((view) => !hidden.has(view.key)), extras };
+}
+
 const cell = (value) => (value == null ? '' : String(value));
 const cleanText = (value) => cell(value).replace(/\s+/g, ' ').trim();
 
@@ -128,7 +154,8 @@ export function mountAccountsSection({ root, documentRef = document, windowRef =
       return;
     }
     const list = make('div', 'acc-list');
-    list.append(...views.map(accountCard));
+    const { cards, extras } = groupMultiCurrency(views);
+    list.append(...cards.map((view) => accountCard(view, extras.get(view.key) ?? [])));
     body.replaceChildren(totalsBlock(), toolbar(months), list);
   }
 
@@ -180,7 +207,17 @@ export function mountAccountsSection({ root, documentRef = document, windowRef =
   }
 
 
-  function accountCard(view) {
+  /** Строка другого счёта той же карты: валюта и остаток, мельче основного; открывает его карточку. */
+  function currencyLine(view) {
+    const line = button('acc-currency', undefined, () => openAccount(view.key));
+    line.setAttribute('aria-haspopup', 'dialog');
+    line.setAttribute('aria-label', `Счёт ${view.currency}: ${view.balance.minor === null ? 'остаток неизвестен' : formatPlain(view.balance.minor, view.currency)}`);
+    openers.set(view.key, line);
+    line.append(make('span', `acc-currency-balance${view.balance.minor < 0 ? ' is-negative' : ''}`, view.balance.minor === null ? DASH : formatPlain(view.balance.minor, view.currency)));
+    return line;
+  }
+
+  function accountCard(view, others = []) {
     const card = make('article', `card acc bank-${cardStyle(view)}${view.active ? '' : ' is-hidden-account'}`);
     const opener = button('acc-open', undefined, () => openAccount(view.key));
     opener.setAttribute('aria-haspopup', 'dialog');
@@ -199,13 +236,19 @@ export function mountAccountsSection({ root, documentRef = document, windowRef =
       cellNode.append(make('small', null, title), make('b', minor ? className : '', minor ? formatSigned(minor, view.currency) : formatPlain(0, view.currency)));
       flow.append(cellNode);
     }
-    card.append(top, balanceNode(view), make('small', null, balanceNote(view)), flow);
+    card.append(top, balanceNode(view));
+    if (others.length) {
+      const lines = make('div', 'acc-currencies');
+      lines.append(...others.map(currencyLine));
+      card.append(lines);
+    }
+    card.append(make('small', null, balanceNote(view)), flow);
     if (view.active) {
       const actions = make('div', 'actions');
       const link = make('a', 'btn secondary', 'Операции');
       link.setAttribute('href', '#operations');
       link.setAttribute('aria-label', `Операции счёта «${view.label}»`);
-      link.addEventListener('click', () => openOperations({ accounts: [view.key] }));
+      link.addEventListener('click', () => openOperations({ accounts: [view.key, ...others.map((other) => other.key)] }));
       const limit = button('secondary', '+ Бюджет', () => openLimit(view));
       limit.setAttribute('aria-label', `Добавить лимит для счёта «${view.label}»`);
       actions.append(link, limit);

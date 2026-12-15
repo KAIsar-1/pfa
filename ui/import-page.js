@@ -38,7 +38,41 @@ export async function buildPreviewFromParsed(out, { now = new Date(), existing =
     existing,
     { importId, idFactory },
   );
-  return { importId, info: out.info, drafts, rejected, unmapped: out.unmapped, warnings: out.warnings, report, duplicates };
+  const preview = { importId, info: out.info, drafts, rejected, unmapped: out.unmapped, warnings: out.warnings, report, duplicates };
+  return Array.isArray(out.accounts) && out.accounts.length > 1 ? splitByAccount(preview, out, { idFactory }) : preview;
+}
+
+/**
+ * Мультивалютная карта (Freedom): один PDF, несколько счетов. Каждая часть — предпросмотр одного счёта
+ * со своей сверкой и остатком; запись идёт по частям (commitImport). Сводный отчёт: ошибки и
+ * предупреждения всех счетов, итоги основного (первого) счёта, число операций — всех.
+ */
+function splitByAccount(preview, out, { idFactory }) {
+  const parts = out.accounts.map((account, index) => {
+    const own = preview.drafts.filter((d) => d.tx.accountId === account.accountNumber);
+    const ids = new Set(own.map((d) => d.draftId));
+    const main = index === 0;
+    const expected = main ? { ...account.expected, unrecognizedRowCount: account.expected.unrecognizedRowCount + preview.rejected.length } : account.expected;
+    return {
+      importId: main ? preview.importId : idFactory(),
+      info: { ...out.info, accountNumber: account.accountNumber, closingBalance: account.closingBalance, currency: account.currency },
+      currency: account.currency,
+      drafts: own,
+      rejected: main ? preview.rejected : [],
+      unmapped: main ? preview.unmapped : [],
+      warnings: main ? preview.warnings : [],
+      report: validateImport(own.map((d) => d.tx), expected),
+      duplicates: preview.duplicates.filter((r) => ids.has(r.draftId)),
+    };
+  });
+  const checks = parts.flatMap((part, index) => part.report.checks.map((c) => (index === 0 ? c : { ...c, message: `Счёт ${part.currency}: ${c.message}` })));
+  const report = {
+    canAutoComplete: parts.every((part) => part.report.canAutoComplete),
+    checks,
+    totals: { ...parts[0].report.totals, count: preview.drafts.length },
+  };
+  const accounts = parts.map((part) => ({ currency: part.currency, accountNumber: part.info.accountNumber, closingBalance: part.info.closingBalance, count: part.drafts.length, credit: part.report.totals.credit, debit: part.report.totals.debit }));
+  return { ...preview, report, parts, accounts };
 }
 
 /** Банк выписки по тексту PDF: Freedom (Super Card) или, как раньше, Kaspi Gold. */

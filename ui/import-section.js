@@ -97,6 +97,12 @@ function formatDate(value) {
     : formatValue(value);
 }
 
+/** Та же сумма в другой валюте: вместо ₸ код валюты, как в остальном приложении («− 12,00 USD»). */
+function inCurrency(formatMinorFn, currency) {
+  if (!currency || currency === 'KZT') return formatMinorFn;
+  return (minor) => String(formatMinorFn(minor)).replace('₸', currency);
+}
+
 /** Сумма со знаком, как в макете: «+ 25 000 ₸» для поступления, «− 4 200 ₸» для списания. */
 function formatSignedMoney(formatMinorFn, value, direction) {
   if (
@@ -746,6 +752,23 @@ export function mountImportSection({
       add(cell, makeElement(documentRef, 'b', '', value));
     }
 
+    // Мультивалютная карта: итоги второго и следующих счетов (у первого они выше).
+    const extraAccounts = Array.isArray(result.accounts) ? result.accounts.slice(1) : [];
+    for (const account of extraAccounts) {
+      const money = inCurrency(formatMinorImpl, account.currency);
+      add(
+        preview,
+        makeElement(
+          documentRef,
+          'p',
+          'muted import-account-line',
+          'Счёт ' + account.currency + ': поступления ' + formatSignedMoney(money, account.credit, 'Credit') +
+            ', списания ' + formatSignedMoney(money, account.debit, 'Debit') +
+            ', операций ' + account.count + '. Записывается отдельным счётом.'
+        )
+      );
+    }
+
     // Таблица операций
 
     const tableSection = add(
@@ -840,7 +863,7 @@ export function mountImportSection({
           formatDate(tx.date),
           formatValue(tx.description),
           typeLabel(tx.type),
-          formatSignedMoney(formatMinorImpl, tx.amountMinor, tx.direction)
+          formatSignedMoney(inCurrency(formatMinorImpl, tx.currency), tx.amountMinor, tx.direction)
         ];
 
         for (let i = 0; i < values.length; i++) {

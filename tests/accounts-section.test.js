@@ -6,7 +6,7 @@ import { createSheetsLink } from '../js/sheets-link.js';
 import { createSheetsApi, SHEET_SCHEMAS } from '../js/sheets-api.js';
 import { STARTER_CATEGORIES } from '../js/categories.js';
 import { accountViews, balanceTotals } from '../ui/accounts-model.js';
-import { mountAccountsSection, cardStyle } from '../ui/accounts-section.js';
+import { mountAccountsSection, cardStyle, groupMultiCurrency } from '../ui/accounts-section.js';
 import { startApp } from '../ui/app.js';
 import { todayOf } from '../ui/cash-form.js';
 import { accountLabels, toItem } from '../ui/operations-model.js';
@@ -376,4 +376,14 @@ test('Freedom: у счёта Freedom своё оформление карточ�
   assert.equal(cardStyle({ bank: 'Freedom', isCash: false }), 'freedom');
   assert.equal(cardStyle({ bank: 'Kaspi', isCash: false }), 'kaspi');
   assert.equal(cardStyle({ bank: 'Halyk', isCash: false }), 'other');
+});
+
+test('Freedom: счета в тенге и долларах — одна карточка, доллары строкой ниже; Kaspi не объединяется', () => {
+  const v = (bank, currency, key = `${bank}|${currency}`) => ({ key, bank, currency, isCash: false, active: true });
+  const views = [v('Freedom', 'USD'), v('Freedom', 'KZT'), v('Kaspi', 'KZT'), v('Kaspi', 'USD')];
+  const { cards, extras } = groupMultiCurrency(views);
+  assert.deepEqual(cards.map((c) => c.key), ['Freedom|KZT', 'Kaspi|KZT', 'Kaspi|USD']);
+  assert.deepEqual(extras.get('Freedom|KZT').map((c) => c.key), ['Freedom|USD']);
+  const two = groupMultiCurrency([v('Freedom', 'KZT', 'a'), v('Freedom', 'KZT', 'b'), v('Freedom', 'USD', 'c')]);
+  assert.equal(two.cards.length, 3, 'два тенговых счёта Freedom — не группируем');
 });

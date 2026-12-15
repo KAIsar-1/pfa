@@ -1711,3 +1711,51 @@ test('W45: импорт с исключённой операцией отмен�
   const result = await commitImport({ sheetsApi: api, preview: await preview([row()], 'w45-b'), fileInfo, now: W4_NOW });
   assert.equal(result.importedCount, 1);
 });
+
+// Freedom: один PDF мультивалютной карты — два счёта, каждый записывается своим импортом.
+async function multiPreview(importId) {
+  const parsed = [
+    row({ bank: 'Freedom', accountId: 'FR-KZT', description: 'Тенге', currency: 'KZT' }),
+    row({ bank: 'Freedom', accountId: 'FR-USD', description: 'Доллары', currency: 'USD', amount: '2,00' }),
+  ];
+  const freedomInfo = { periodStart: '2026-12-01', periodEnd: '2026-12-31', accountNumber: 'FR-KZT', closingBalance: '900.00' };
+  return buildPreviewFromParsed({
+    parsed, info: freedomInfo, unmapped: [], warnings: [],
+    expected: { unrecognizedRowCount: 0, reconciliationComplete: false },
+    accounts: [
+      { currency: 'KZT', accountNumber: 'FR-KZT', closingBalance: '900.00', expected: { unrecognizedRowCount: 0, reconciliationComplete: false } },
+      { currency: 'USD', accountNumber: 'FR-USD', closingBalance: '7.00', expected: { unrecognizedRowCount: 0, reconciliationComplete: false } },
+    ],
+  }, { importId, idFactory });
+}
+
+test('Freedom: файл с двумя счетами — две записи ImportLog, у каждой свой счёт и остаток; повтор ничего не дублирует', async () => {
+  const sheets = memorySheets();
+  const p = await multiPreview('imp-multi');
+  const result = await commitImport({ sheetsApi: sheets, preview: p, fileInfo });
+  assert.equal(result.importStatus, 'CompletedWithWarnings');
+  assert.equal(result.importedCount, 2);
+  assert.equal(result.parts.length, 2);
+  assert.deepEqual(sheets.data.ImportLog.map((r) => [r.Bank, r.AccountID, r.FileHash === fileInfo.hash]), [['Freedom', 'FR-KZT', true], ['Freedom', 'FR-USD', true]]);
+  assert.deepEqual(sheets.data.Transactions.map((r) => [r.AccountID, r.Currency]), [['FR-KZT', 'KZT'], ['FR-USD', 'USD']]);
+  const again = await commitImport({ sheetsApi: sheets, preview: await multiPreview('imp-multi-2'), fileInfo });
+  assert.equal(again.alreadyCompleted, true);
+  assert.equal(sheets.data.Transactions.length, 2);
+});
+
+test('Freedom: сбой на втором счёте — повтор дописывает только его', async () => {
+  const sheets = memorySheets();
+  const p = await multiPreview('imp-fail');
+  const original = sheets.appendRowsBatch;
+  let fail = true;
+  sheets.appendRowsBatch = async (name, rows) => {
+    if (fail && name === 'Transactions' && rows.some((r) => r.AccountID === 'FR-USD')) { const e = new Error('network'); e.code = 'NETWORK'; throw e; }
+    return original.call(sheets, name, rows);
+  };
+  await assert.rejects(commitImport({ sheetsApi: sheets, preview: p, fileInfo }));
+  assert.deepEqual(sheets.data.Transactions.map((r) => r.AccountID), ['FR-KZT']);
+  fail = false;
+  const result = await commitImport({ sheetsApi: sheets, preview: p, fileInfo });
+  assert.equal(result.parts[0].alreadyCompleted, true);
+  assert.deepEqual(sheets.data.Transactions.map((r) => r.AccountID).sort(), ['FR-KZT', 'FR-USD']);
+});
