@@ -119,6 +119,7 @@ button.opc{user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;
 .acc-names{display:grid;min-width:0}.acc-name{font-size:16px;font-weight:700;overflow-wrap:anywhere}.acc-names small{font-weight:400}
 .acc-balance{font-size:24px;font-weight:800;line-height:1.25;letter-spacing:-.4px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}.acc-balance.is-negative{color:var(--bad)}
 .acc-flow{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:14px;padding-top:12px;border-top:1px solid var(--line)}.acc-flow small,.acc-flow b{display:block}.acc-flow b{font-variant-numeric:tabular-nums;overflow-wrap:anywhere}.acc-flow .is-credit{color:var(--good)}
+.acc.is-kaspi .acc-top{min-height:76px;padding:14px 16px;box-sizing:border-box;border-radius:18px;background:linear-gradient(135deg,#D9BD83 0%,#D4B06A 100%);color:#2E2410}.acc.is-kaspi .acc-name,.acc.is-kaspi .acc-open:hover .acc-name{color:#2E2410}.acc.is-kaspi .acc-names small{color:#4A3B1C}.acc.is-kaspi .acc-mark{width:36px;height:36px;border-radius:50%;background:#F8F1E3;color:#C9A85C}.acc.is-kaspi .acc-top .pill{background:#F8F1E3;color:#4A3B1C;border-color:transparent}.acc.is-kaspi .acc-open:focus-visible{outline-color:#2E2410}
 .is-hidden-account{border-style:dashed}.is-hidden-account :is(.acc-balance,.acc-name){color:var(--muted)}
 .dlg .field.big{font-size:24px;font-weight:700;font-variant-numeric:tabular-nums}.field-note{margin:8px 0 0}.dlg-body>.field-note{margin:8px 0 0}.dlg-body>.fieldset:first-child{margin-top:0}
 

@@ -164,8 +164,11 @@ export function mountAccountsSection({ root, documentRef = document, windowRef =
     return node;
   }
 
+  /** Счёт Kaspi (не наличные) — золотая шапка карточки. */
+  const isKaspi = (view) => !view.isCash && /^kaspi/i.test(view.bank ?? '');
+
   function accountCard(view) {
-    const card = make('article', `card acc${view.active ? '' : ' is-hidden-account'}`);
+    const card = make('article', `card acc${isKaspi(view) ? ' is-kaspi' : ''}${view.active ? '' : ' is-hidden-account'}`);
     const opener = button('acc-open', undefined, () => openAccount(view.key));
     opener.setAttribute('aria-haspopup', 'dialog');
     openers.set(view.key, opener);

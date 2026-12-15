@@ -123,6 +123,7 @@ test('W53: карточки, итог, период и переход к опе�
   const text = plain(textOf(ctx.root));
   assert.match(text, /Всего на счетах 50 000,00 ₸/);
   assert.match(text, /Kaspi ·· 4417.*по выписке от 30\.11\.2026.*Доходы 0,00 ₸ Расходы −1 000,00 ₸/);
+  assert.ok(hasClass(ctx.cards()[0], 'is-kaspi'), 'счёт Kaspi — золотая шапка');
   const select = all(ctx.root, (n) => n.tagName === 'select')[0];
   select.value = '';
   fire(select, 'change');
@@ -173,6 +174,7 @@ test('пустая таблица: счетов нет, «+ Наличные» �
   ctx.type('Сколько наличных', '0');
   await ctx.press('Создать счёт');
   assert.match(plain(textOf(ctx.cards()[0])), /Наличные.*0,00 ₸ По дням › по записанным операциям/);
+  assert.equal(hasClass(ctx.cards()[0], 'is-kaspi'), false, 'у наличных шапка обычная');
   assert.equal(ctx.actionsRoot.children[0].hidden, true);
   ctx.section.destroy();
   const broken = await setup({ intercept: () => Promise.resolve({ ok: false, status: 403, json: async () => ({}) }) });
