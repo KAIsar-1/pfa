@@ -1,4 +1,10 @@
 import { parseKaspiGoldPages, extractStatementInfo } from "./kaspi-gold.js";
+import { pagesText } from "./text.js";
+
+// Контракт парсера (docs/PARSER-SPEC.md, п. 3).
+export const BANK = "Kaspi";
+export const detect = (pages) => /kaspi/i.test(pagesText(pages));
+export const parse = (pages) => parseKaspiGoldStatement(pages);
 
 /**
  * Maps the bank's own operation label (SourceOperationType) to the canonical

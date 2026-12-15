@@ -1,4 +1,10 @@
 import { parseFreedomPages, extractFreedomStatementInfo } from './freedom.js';
+import { pagesText } from './text.js';
+
+// Контракт парсера (docs/PARSER-SPEC.md, п. 3).
+export const BANK = 'Freedom';
+export const detect = (pages) => /фридом банк|freedom bank|super card|deposit card/i.test(pagesText(pages));
+export const parse = (pages) => parseFreedomStatement(pages);
 
 /**
  * Conservative defaults for Freedom's source labels. Ambiguous transfers stay

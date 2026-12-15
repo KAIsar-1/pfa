@@ -2,8 +2,7 @@
 // Ничего не записывается: ни в Google Sheets, ни в localStorage. Данные живут только в памяти страницы.
 // Все данные из выписки выводятся через textContent, не через innerHTML.
 import { readPdf, PdfReadError } from '../js/pdf-engine.js';
-import { parseKaspiGoldStatement } from '../parsers/kaspi-gold-adapter.js';
-import { parseFreedomStatement } from '../parsers/freedom-adapter.js';
+import { pickParser } from '../parsers/registry.js';
 import { normalizeTransaction, computeFingerprint, NormalizationError } from '../js/normalizer.js';
 import { validateTransaction, validateImport } from '../js/validator.js';
 import { findDuplicates } from '../js/duplicate-check.js';
@@ -75,20 +74,14 @@ function splitByAccount(preview, out, { idFactory }) {
   return { ...preview, report, parts, accounts };
 }
 
-/** Банк выписки по тексту PDF: Freedom (Super Card) или, как раньше, Kaspi Gold. */
+/** Банк выписки по тексту PDF: первый парсер из parsers/registry.js, который узнал выписку. */
 export function detectBank(pages) {
-  const text = (Array.isArray(pages) ? pages : [])
-    .flatMap((p) => (Array.isArray(p?.items) ? p.items : []).map((i) => i?.str ?? ''))
-    .join(' ');
-  if (/kaspi/i.test(text)) return 'Kaspi';
-  if (/фридом банк|freedom bank|super card|deposit card/i.test(text)) return 'Freedom';
-  return 'Kaspi';
+  return pickParser(pages).BANK;
 }
 
 /** Страницы PDF -> предпросмотр (парсер банка + проверка дубликатов). */
 export async function buildPreview(pages, options = {}) {
-  const parse = detectBank(pages) === 'Freedom' ? parseFreedomStatement : parseKaspiGoldStatement;
-  return buildPreviewFromParsed(parse(pages), options);
+  return buildPreviewFromParsed(pickParser(pages).parse(pages), options);
 }
 
 export function formatMinor(minor) {
