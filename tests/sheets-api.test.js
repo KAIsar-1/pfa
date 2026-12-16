@@ -625,7 +625,7 @@ test('initialization applies TEXT formats to text columns and integer NUMBER for
   const transactions=state.sheets.find((s)=>s.title==='Transactions');
   const headers=SHEET_SCHEMAS.Transactions;
   const booleanColumns=new Set(['IsActive','RequiresReview']);
-  const integerColumns=new Set(['Amount','FileSize','ExpectedTransactionCount','RecognizedTransactionCount','UnrecognizedRowCount','TotalDebit','TotalCredit','StatementTotal','StatementBalance','BalanceMismatch','ImportedCount','DuplicateCount','ErrorCount','WarningCount','Limit','Priority']);
+  const integerColumns=new Set(['Amount','FileSize','ExpectedTransactionCount','RecognizedTransactionCount','UnrecognizedRowCount','TotalDebit','TotalCredit','StatementTotal','StatementBalance','BalanceMismatch','ImportedCount','DuplicateCount','ErrorCount','WarningCount','Limit','Priority','CreditLimit']);
   const decimalColumns=new Set(['MatchScore','Confidence']);
   for(const sheetName of Object.keys(SHEET_SCHEMAS)){
     const sheet=state.sheets.find((s)=>s.title===sheetName);

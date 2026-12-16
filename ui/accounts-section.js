@@ -229,6 +229,8 @@ export function mountAccountsSection({ root, documentRef = document, windowRef =
   const metaOf = (view) => [view.label.startsWith(view.bank) ? '' : [view.bank, view.tail].filter(Boolean).join(' ·· '), view.currency].filter(Boolean).join(' · ');
   function balanceNote(view) {
     if (view.isCash) return view.balance.minor === null ? 'остаток на начало не указан' : 'по записанным операциям';
+    if (view.isCredit && view.available !== null && view.creditLimit === null) return 'кредитка: укажите кредитный лимит в карточке счёта';
+    if (view.isCredit && view.balance.minor !== null) return `долг по выписке от ${view.balance.date || DASH}`;
     if (view.balance.minor !== null) return `по выписке от ${view.balance.date || DASH}`;
     return view.lastImport ? 'в выписке нет остатка' : 'нет завершённой выписки';
   }
@@ -315,6 +317,16 @@ export function mountAccountsSection({ root, documentRef = document, windowRef =
     editor.loadBudgets().then((rows) => { budgets = rows; }, () => {});
   }
 
+  /** «300 000», «300000,50» -> тиыны; пусто -> null (лимит не указан); не сумма -> undefined. */
+  function parseLimit(value) {
+    const raw = String(value ?? '').replace(/[\s\u00a0₸]/g, '').replace(',', '.');
+    if (raw === '') return null;
+    if (!/^\d+(\.\d{1,2})?$/.test(raw)) return undefined;
+    const [whole, part = ''] = raw.split('.');
+    const minor = Number(whole) * 100 + Number(part.padEnd(2, '0'));
+    return Number.isSafeInteger(minor) ? minor : undefined;
+  }
+
   // ---- карточка счёта ----
   function fact(label, value) {
     const row = make('div', 'kv');
@@ -333,6 +345,17 @@ export function mountAccountsSection({ root, documentRef = document, windowRef =
     input.placeholder = view.name ? 'Без своего названия' : view.label;
     input.setAttribute('maxlength', String(ACCOUNT_NAME_LIMIT));
     wrap.append(make('span', null, 'Название'), input);
+    // Кредитка: лимит вводится здесь и меняется, когда банк его поменял.
+    let limitInput = null;
+    const limitWrap = make('label', 'fieldset');
+    if (view.isCredit) {
+      limitInput = make('input', 'field');
+      limitInput.type = 'text';
+      limitInput.setAttribute('inputmode', 'decimal');
+      limitInput.value = view.creditLimit === null ? '' : formatPlain(view.creditLimit, view.currency).replace(/\s*(₸|[A-Z]{3})$/, '');
+      limitInput.placeholder = 'Например, 300 000';
+      limitWrap.append(make('span', null, `Кредитный лимит, ${view.currency === 'KZT' ? '₸' : view.currency}`), limitInput);
+    }
 
     const facts = make('div', 'ed-sec');
     if (view.isCash) {
@@ -350,19 +373,27 @@ export function mountAccountsSection({ root, documentRef = document, windowRef =
       }
     } else {
       const last = view.lastImport;
+      if (view.isCredit) facts.append(fact('Доступно по выписке', view.available === null ? DASH : formatPlain(view.available, view.currency)));
       facts.append(fact('Банк', view.bank), fact('Номер', view.accountId), fact('Валюта', view.currency),
         fact('Последняя выписка', last ? [cell(last.Filename), parseDate(cell(last.PeriodEnd)) ? `до ${parseDate(cell(last.PeriodEnd)).text}` : ''].filter(Boolean).join(', ') || DASH : DASH));
     }
     const submit = (own) => {
       const name = cleanText(input.value);
       if (name && isNameTaken(views, view, name)) { own.say('Счёт с таким названием уже есть.'); input.focus?.(); return; }
-      if (name === view.name) { own.close(); return; }
-      store(own, view, { name, active: view.active }, 'Название сохранено');
+      if (!limitInput) {
+        if (name === view.name) { own.close(); return; }
+        store(own, view, { name, active: view.active }, 'Название сохранено');
+        return;
+      }
+      const limit = parseLimit(limitInput.value);
+      if (limit === undefined) { own.say('Лимит — сумма в тенге, например 300 000.'); limitInput.focus?.(); return; }
+      if (name === view.name && limit === view.creditLimit) { own.close(); return; }
+      store(own, view, { name, active: view.active, creditLimit: limit }, limit === view.creditLimit ? 'Название сохранено' : 'Кредитный лимит сохранён');
     };
     const dialog = dialogs.open({
       title: view.label, kind: 'side', returnFocus: () => openers.get(key),
       body: [
-        make('div', 'ed-amount', view.balance.minor === null ? DASH : formatPlain(view.balance.minor, view.currency)), make('small', null, balanceNote(view)), wrap, facts,
+        make('div', 'ed-amount', view.balance.minor === null ? DASH : formatPlain(view.balance.minor, view.currency)), make('small', null, balanceNote(view)), wrap, ...(limitInput ? [limitWrap] : []), facts,
         make('p', 'muted tiny field-note', view.active ? 'Скрытый счёт виден только здесь и не входит в общий остаток. Его операции остаются в доходах и расходах.' : 'Счёт скрыт: он виден только здесь и не входит в общий остаток. Его операции остаются в доходах и расходах.'),
       ],
       foot: (own) => [
@@ -375,7 +406,7 @@ export function mountAccountsSection({ root, documentRef = document, windowRef =
   /** Записать название и видимость; «Отменить» возвращает прежние. */
   function store(own, view, next, message) {
     const account = { bank: view.bank, accountId: view.accountId, currency: view.currency };
-    const before = { name: view.savedName, active: view.active };
+    const before = { name: view.savedName, active: view.active, ...('creditLimit' in next ? { creditLimit: view.creditLimit } : {}) };
     const send = (expected, wanted) => ({ operationId, now }) => editor.saveAccount({ account, expected, next: wanted, operationId, now });
     return edit.save(own, {
       send: send(before, next), message,

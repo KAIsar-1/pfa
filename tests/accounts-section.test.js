@@ -31,12 +31,13 @@ const all = (node, predicate, acc = []) => { for (const child of node.children) 
 const settle = async () => { for (let i = 0; i < 400; i += 1) await new Promise((resolve) => setImmediate(resolve)); };
 const fire = (node, type, event) => { for (const fn of node.listeners[type] ?? []) fn(event); };
 
-async function setup({ transactions = [txValues('A')], imports = [imp('IMP')], accounts = [], screen = 'accounts', intercept = null } = {}) {
+async function setup({ transactions = [txValues('A')], imports = [imp('IMP')], accounts = [], screen = 'accounts', intercept = null, oldAccounts = false } = {}) {
   const grids = readyGrids();
+  if (oldAccounts) grids.Accounts[0] = grids.Accounts[0].slice(0, -1); // таблица до 16.12.2026: без CreditLimit
   grids.Transactions.push(...transactions.map((v) => rowOf('Transactions', v)));
   grids.Categories.push(...STARTER_CATEGORIES.map((v) => rowOf('Categories', v)));
   grids.ImportLog.push(...imports.map((v) => rowOf('ImportLog', v)));
-  grids.Accounts.push(...accounts.map((v) => rowOf('Accounts', v)));
+  grids.Accounts.push(...accounts.map((v) => rowOf('Accounts', v).slice(0, grids.Accounts[0].length)));
   const server = createFakeSheets({ titles: Object.keys(grids), grids });
   const fetchImpl = (url, init) => intercept?.(String(url), init) ?? server.fetchImpl(url, init);
   const api = createSheetsApi({ spreadsheetId: SPREADSHEET_ID, getAccessToken: async () => 'tok', fetchImpl, sleep: async () => {} });
@@ -410,4 +411,32 @@ test('Freedom: две карты (Super Card с долларами и Deposit ca
   const { cards, extras } = groupMultiCurrency([v('super-kzt', 'KZT', 'h1'), v('super-usd', 'USD', 'h1'), v('deposit', 'KZT', 'h2')]);
   assert.deepEqual(cards.map((c) => c.key), ['super-kzt', 'deposit']);
   assert.deepEqual(extras.get('super-kzt').map((c) => c.key), ['super-usd']);
+});
+
+test('кредитка: остаток — доступная сумма минус лимит из карточки счёта; лимит можно поменять; старая таблица без столбца CreditLimit', async () => {
+  const credit = { Bank: 'Home Credit', AccountID: 'KZ00FAKE0000000009', ImportID: 'HC' };
+  const ctx = await setup({
+    transactions: [txValues('A', credit)],
+    imports: [imp('HC', { ...credit, ParserVersion: 'homecredit-credit/1.0;card=5220', StatementBalance: 7700000 })],
+    oldAccounts: true,
+  });
+  // Лист Accounts прежней таблицы: без заголовка CreditLimit.
+  const card = () => ctx.cards().find((c) => /Home Credit/.test(textOf(c)));
+  assert.match(textOf(card()), /укажите кредитный лимит/);
+  card().find((n) => n.tagName === 'button').click();
+  assert.match(textOf(ctx.dialogs().at(-1)), /Доступно по выписке/);
+  ctx.type('Кредитный лимит', '100 000');
+  await ctx.press('Сохранить');
+  assert.match(textOf(card()).replace(/\u00a0/g, ' '), /−23 000,00 ₸/, '77 000 − 100 000');
+  assert.match(textOf(card()), /долг по выписке/);
+  assert.deepEqual((await ctx.sheet('Accounts')).map((v) => [v.AccountID, Number(v.CreditLimit)]), [['KZ00FAKE0000000009', 10000000]]);
+  card().find((n) => n.tagName === 'button').click();
+  ctx.type('Кредитный лимит', '150000');
+  await ctx.press('Сохранить');
+  assert.match(textOf(card()).replace(/\u00a0/g, ' '), /−73 000,00 ₸/);
+  card().find((n) => n.tagName === 'button').click();
+  ctx.type('Кредитный лимит', 'много');
+  await ctx.press('Сохранить');
+  assert.match(textOf(ctx.dialogs().at(-1)), /Лимит — сумма в тенге/);
+  ctx.section.destroy();
 });

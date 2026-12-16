@@ -63,10 +63,20 @@ export function accountViews(items, { imports = [], events = [], accounts = [] }
     const own = finished.filter((entry) => accountOfRow(entry).accountKey === view.key);
     const currency = isCash ? CASH_CURRENCY : [...view.currencies].sort((a, b) => b[1] - a[1])[0]?.[0] ?? (cell(row?.Currency).trim().toUpperCase() || CASH_CURRENCY);
     const total = totalsOf(view.items.filter((item) => !month || item.month === month), view.items).get(currency) ?? { income: 0, expense: 0 };
+    // Кредитка (16.12.2026): в выписке доступная сумма. Остаток счёта = доступная − кредитный лимит
+    // из карточки счёта (долг со знаком минус); без лимита остаток не известен.
+    const isCredit = !isCash && /-credit\//.test(cell(own[0]?.ParserVersion));
+    const limitCell = cell(row?.CreditLimit).trim();
+    const creditLimit = limitCell !== '' && Number.isSafeInteger(Number(limitCell)) ? Number(limitCell) : null;
+    const statement = isCash ? null : statementBalance(own);
+    const available = isCredit ? statement.minor : null;
+    const balance = isCash ? { minor: cash.exists ? cash.minor : null, date: '' }
+      : isCredit ? { minor: available !== null && creditLimit !== null ? available - creditLimit : null, date: statement.date }
+        : statement;
     return {
       key: view.key, bank: view.bank, accountId: view.accountId, currency, isCash, active: !hidden.has(view.key), label: labels.get(view.key),
       name: cell(row?.AccountName).trim(), savedName: cell(row?.AccountName), tail: isCash ? '' : tailOf(view.accountId),
-      balance: isCash ? { minor: cash.exists ? cash.minor : null, date: '' } : statementBalance(own),
+      balance, isCredit, available, creditLimit,
       opening: isCash ? cash.opening : null, lastImport: own[0] ?? null, income: total.income, expense: total.expense,
     };
   });
