@@ -173,6 +173,8 @@ export function mountImportSection({
   onConfirm,
   // QUEUE-13: { load, cancel } — блок «Последние импорты» под карточкой импорта.
   recentImports = null,
+  // Прошлые импорты для сверки цепочкой (Forte, Home Credit): () => Promise<ImportLog rows>.
+  loadImportLog = null,
   buildPreview: buildPreviewImpl = defaultBuildPreview,
   formatMinor: formatMinorImpl = formatMinor
 } = {}) {
@@ -694,6 +696,8 @@ export function mountImportSection({
             ' операций, нераспознанных строк нет. ' +
             (checks0.some((c) => c && c.code === 'SOURCE_SUMMARY_MISMATCH')
               ? checks0.find((c) => c.code === 'SOURCE_SUMMARY_MISMATCH').message + '. Записать можно: все строки выписки распознаны. Остаток не сверялся: в выписке нет начального остатка. '
+              : checks0.some((c) => c && c.code === 'FIRST_STATEMENT')
+                ? checks0.find((c) => c.code === 'FIRST_STATEMENT').message + '. Записать можно: все строки выписки распознаны. '
               : checks0.some((c) => c && c.code === 'RECONCILIATION_INCOMPLETE')
                 ? 'Итоги по типам операций совпали с шапкой выписки. Остаток не сверялся: в выписке нет начального остатка. '
                 : 'Сверка с итогами выписки совпала. ') +
@@ -1067,7 +1071,11 @@ export function mountImportSection({
       }
 
       stage = 'parse';
-      const result = await buildPreviewImpl(pdfData.pages);
+      let imports;
+      if (typeof loadImportLog === 'function') {
+        try { imports = await loadImportLog(); } catch { imports = null; }
+      }
+      const result = await buildPreviewImpl(pdfData.pages, imports === undefined ? undefined : { imports });
 
       if (destroyed || currentRequest !== requestNumber) {
         return;

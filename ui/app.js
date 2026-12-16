@@ -320,6 +320,7 @@ export function startApp({
     } else if (current === 'import' && !importSection) {
       const options = link.onConfirm ? { onConfirm: thenReview(link.onConfirm) } : {}; // пока записи нет, onConfirm не передаётся
       if (link.loadRecentImports && link.cancelImport) options.recentImports = { load: link.loadRecentImports, cancel: thenReview(link.cancelImport) };
+      if (link.loadImportLog) options.loadImportLog = link.loadImportLog;
       importSection = safeMount(shell.importSlot, () => mountImport({ root: shell.importSlot, documentRef, ...options }));
     } else if (current === 'operations') {
       if (!operationsSection) {

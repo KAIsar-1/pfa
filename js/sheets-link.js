@@ -87,6 +87,8 @@ export function createSheetsLink({
 
   // QUEUE-13: последние импорты и отмена импорта (раздел «Импорт»).
   const loadRecentImports = async () => loadImports(getApi());
+  // Сверка цепочкой: строки ImportLog для остатка на начало из прошлой выписки.
+  const loadImportLog = async () => (await getApi().readSheet('ImportLog')).rows.map((row) => row.values);
   const cancelImport = writing(({ importId }) => cancelImportRun({ sheetsApi: getApi(), importId, now: now() }));
 
   // QUEUE-16: правка операций (раздел «Операции»). load — то, что нужно кроме самих операций.
@@ -135,5 +137,5 @@ export function createSheetsLink({
     storeLocal: (id) => storeSpreadsheetId(id),
   });
 
-  return Object.freeze({ config, getApi, rememberAccount, tableSync, loadTransactions, onConfirm, loadReview, resolveDuplicate, loadRecentImports, cancelImport, editor });
+  return Object.freeze({ config, getApi, rememberAccount, tableSync, loadTransactions, onConfirm, loadReview, resolveDuplicate, loadRecentImports, loadImportLog, cancelImport, editor });
 }

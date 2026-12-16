@@ -6,6 +6,7 @@ import { pickParser } from '../parsers/registry.js';
 import { normalizeTransaction, computeFingerprint, NormalizationError } from '../js/normalizer.js';
 import { validateTransaction, validateImport } from '../js/validator.js';
 import { findDuplicates } from '../js/duplicate-check.js';
+import { chainExpected } from '../js/statement-chain.js';
 
 const TYPE_LABEL = { Expense: 'Расход', Income: 'Доход', Transfer: 'Перевод', Refund: 'Возврат', CashWithdrawal: 'Наличные', Investment: 'Инвестиция' };
 
@@ -17,7 +18,12 @@ const newId = () => globalThis.crypto.randomUUID();
  * черновики с `existing` (подтверждённые операции, когда будет подключён Google Sheets)
  * и друг с другом внутри одного файла. Решение по каждому совпадению остаётся Pending.
  */
-export async function buildPreviewFromParsed(out, { now = new Date(), existing = [], importId = newId(), idFactory = newId } = {}) {
+export async function buildPreviewFromParsed(out, { now = new Date(), existing = [], importId = newId(), idFactory = newId, imports, bank } = {}) {
+  // Остаток на начало из прошлой выписки (Forte, Home Credit). imports не передан — как раньше.
+  if (imports !== undefined && !(Array.isArray(out.accounts) && out.accounts.length > 1)) {
+    const ownBank = out.parsed[0]?.bank ?? bank ?? '';
+    out = { ...out, expected: chainExpected(out.expected, { bank: ownBank, accountId: out.info?.accountNumber ?? '', imports }) };
+  }
   const drafts = [];
   const rejected = [];
   for (let i = 0; i < out.parsed.length; i += 1) {
@@ -89,7 +95,8 @@ export function detectBank(pages) {
 
 /** Страницы PDF -> предпросмотр (парсер банка + проверка дубликатов). */
 export async function buildPreview(pages, options = {}) {
-  return buildPreviewFromParsed(pickParser(pages).parse(pages), options);
+  const parser = pickParser(pages);
+  return buildPreviewFromParsed(parser.parse(pages), { bank: parser.BANK, ...options });
 }
 
 export function formatMinor(minor) {

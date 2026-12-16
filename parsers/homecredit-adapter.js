@@ -101,12 +101,15 @@ export function parse(pages) {
   const isCredit = info.product === 'credit';
   if (isCredit) {
     counters.set('AVAILABLE_NOT_BALANCE', {
-      message: 'В выписке по кредитной карте указан доступный остаток с лимитом, а не остаток счёта: остаток на конец не передаётся',
+      message: 'Кредитная карта: в выписке доступная сумма, а не остаток. Сверка идёт по доступной сумме, долг считается по кредитному лимиту из карточки счёта',
       count: 1,
     });
   }
   // Для дебетовой карты доступный остаток на дату выписки совпадает с остатком на конец периода.
-  const closingBalance = !isCredit && info.available ? formatCents(info.available.cents) : null;
+  // У кредитки это доступная сумма (лимит − долг). Решение владельца (16.12.2026): она и записывается
+  // как остаток выписки. Для сверки цепочкой лимит сокращается: доступная прошлой + поступления − списания
+  // = доступная этой. Долг на экране = доступная − лимит, лимит вводится в карточке счёта.
+  const closingBalance = info.available ? formatCents(info.available.cents) : null;
 
   const warnings = [...counters.entries()].map(([code, { message, count, page }]) => ({
     code: code.startsWith('STRAY_TEXT') ? 'STRAY_TEXT' : code,

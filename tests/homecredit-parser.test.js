@@ -109,12 +109,13 @@ test('шапка дебетовой карты: IBAN, период, оконча
   assert.equal(BANK, 'Home Credit');
 });
 
-test('шапка кредитной карты: доступный остаток — не остаток счёта', () => {
+test('шапка кредитной карты: остаток выписки — доступная сумма (решение владельца 16.12.2026)', () => {
   const info = { iban: IBAN_CREDIT, card: '400000******5220', product: 'кредитной', available: '77 000,00 ₸' };
   const r = parse([buildPage({ first: true, info, rows: [row()] })]);
   assert.equal(r.info.parserVersion, 'homecredit-credit/1.0');
   assert.equal(r.info.cardMask, '*5220');
-  assert.equal(r.info.closingBalance, null);
+  assert.equal(r.info.closingBalance, '77000.00');
+  assert.equal(r.expected.closingBalance, '77000.00');
   assert.equal(r.info.availableAmount, '77000.00');
   assert.ok(r.warnings.some((w) => w.code === 'AVAILABLE_NOT_BALANCE'));
 });

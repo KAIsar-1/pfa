@@ -119,6 +119,19 @@ export function validateImport(transactions, expected = {}) {
     fail('RECONCILIATION_INCOMPLETE', 'warning', 'В выписке нет начального остатка: остаток не сверялся, сверены итоги по типам операций');
   }
 
+  // Сверка цепочкой (js/statement-chain.js).
+  const ru = (iso) => (iso ? iso.split('-').reverse().join('.') : '');
+  const chain = expected.chain?.status;
+  if (chain === 'first') {
+    fail('FIRST_STATEMENT', 'warning', 'Первая выписка этого счёта: остатка на начало в ней нет, сверка начнётся со следующей выписки');
+  } else if (chain === 'gap') {
+    fail('CHAIN_GAP', 'error', `Нет выписки за ${ru(expected.chain.from)}–${ru(expected.chain.to)}: остаток на начало взять неоткуда. Сначала запишите выписку за эти дни`);
+  } else if (chain === 'overlap') {
+    fail('CHAIN_OVERLAP', 'error', `Период пересекается с уже записанной выпиской ${ru(expected.chain.from)}–${ru(expected.chain.to)}. Возьмите выписку, которая начинается на следующий день после неё`);
+  } else if (chain === 'unknown') {
+    fail('CHAIN_UNKNOWN', 'error', 'Не удалось прочитать прошлые импорты из таблицы: остаток на начало взять неоткуда. Повторите позже');
+  }
+
   if (expected.periodStart && expected.periodEnd) {
     const outside = transactions.filter((t) => t.date < expected.periodStart || t.date > expected.periodEnd);
     if (outside.length) {
