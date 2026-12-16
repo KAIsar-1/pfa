@@ -4,7 +4,8 @@
  */
 import { REVIEWED, appliedEvents } from '../js/change-history.js';
 import { canPair, canRefund, editBlock } from '../js/transaction-edit.js';
-import { isWithdrawal } from '../js/cash-account.js';
+import { isManualAccountRow, isWithdrawal } from '../js/cash-account.js';
+import { depositKey, depositsOf, isDepositLeg, looksLikeDeposit } from '../js/deposit-account.js';
 import { descriptionKey, isEditable, isLinked } from './operations-model.js';
 
 export const KINDS = Object.freeze([['transfer', 'Переводы'], ['category', 'Без категории'], ['refund', 'Возвраты'], ['duplicate', 'Дубликаты']]);
@@ -102,6 +103,18 @@ export function reviewCards(items, { events = [], imports = [], accounts = new S
     used.add(item);
     withdrawals.push({ kind: 'transfer', key: `cash|${item.id}`, cash: true, ops: [item] });
   }
+  // Депозиты без выписок (16.12.2026): перевод, похожий на депозит или такой же, какой уже связывали с депозитом.
+  const deposits = [];
+  const remembered = depositMemory(items);
+  if (depositsOf(items.map((item) => item.values)).length) {
+    for (const item of transfers) {
+      if (used.has(item) || isReviewed(item) || isManualAccountRow(item.values) || cell(item.values.ImportID) === '' || item.currency !== 'KZT') continue;
+      const suggested = remembered.get(memoryKey(item)) ?? '';
+      if (!suggested && !looksLikeDeposit(item.description)) continue;
+      used.add(item);
+      deposits.push({ kind: 'transfer', key: `deposit|${item.id}`, deposit: true, suggested, ops: [item] });
+    }
+  }
   for (const item of [...transfers.filter((entry) => entry.signed < 0), ...transfers.filter((entry) => entry.signed > 0)]) {
     if (used.has(item)) continue;
     const options = find(item).filter((other) => !used.has(other));
@@ -119,10 +132,27 @@ export function reviewCards(items, { events = [], imports = [], accounts = new S
   }).map((item) => ({ kind: 'refund', key: `refund|${item.id}`, ops: [item] }));
   const bySize = (list) => list.sort((a, b) => sizeOf(b) - sizeOf(a));
   const cards = [
-    ...bySize(withdrawals), ...bySize(pairs), ...bySize(refunds),
+    ...bySize(withdrawals), ...bySize(deposits), ...bySize(pairs), ...bySize(refunds),
     ...bySize(groups(transfers.filter((item) => !used.has(item) && !isReviewed(item)), 'transfer')),
     ...bySize(groups(usable.filter((item) => item.type === 'Expense' && !item.categoryId), 'category')),
   ];
   return accounts.size ? cards.filter((card) => card.ops.some((item) => accounts.has(item.accountKey))) : cards;
 }
 
+
+/** Перевод на карте узнаётся по банку, направлению и описанию. */
+const memoryKey = (item) => `${cell(item.values.Bank)}|${item.signed < 0 ? 'out' : 'in'}|${cell(item.values.NormalizedDescription) || item.description}`;
+/** Какой депозит выбирали для таких же переводов раньше: ключ перевода -> ключ депозита (последний выбор). */
+export function depositMemory(items) {
+  const byId = new Map(items.map((item) => [item.id, item]));
+  const memory = new Map();
+  for (const item of items) {
+    const values = item.values;
+    if (!isDepositLeg(values) || values.Status !== 'Confirmed' || !cell(values.TransferID)) continue;
+    const id = cell(values.TransactionID);
+    const head = [`${values.AccountID}-in-`, `${values.AccountID}-out-`].find((prefix) => id.startsWith(prefix));
+    const source = byId.get(id.slice(head.length));
+    if (source) memory.set(memoryKey(source), depositKey(values.Bank, values.AccountID));
+  }
+  return memory;
+}

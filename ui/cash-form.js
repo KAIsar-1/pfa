@@ -8,8 +8,9 @@ import { EDIT_REASON, REVIEWED } from '../js/change-history.js';
 import { pairTransferId } from '../js/transaction-edit.js';
 import {
   AMOUNT_LIMIT, CASH_BANK, CASH_ACCOUNT_ID, CASH_CURRENCY, CASH_KEY, DEFAULT_SPENDING, DESCRIPTION_LIMIT, LEG_PREFIX, SPENDING_PREFIX,
-  cashBalance, isCashRow, isDay, isOpening, parseMoney,
+  cashBalance, isAnyOpening, isCashRow, isDay, isManualAccountRow, isOpening, parseMoney,
 } from '../js/cash-account.js';
+import { isDepositRow } from '../js/deposit-account.js';
 import { categoryLook, formatPlain, hiddenAccounts, isLinked, parseDate } from './operations-model.js';
 
 const cell = (value) => (value == null ? '' : String(value));
@@ -175,10 +176,11 @@ export function createCashForms({ dialogs, editor, state, save, pickCategory, ca
 
   /** read(view) — изменённые поля или null, если значение неверно (сообщение уже показано). */
   function manualFields(item) {
-    const opening = isOpening(item.values);
+    const opening = isAnyOpening(item.values);
     const sum = moneyField('Сумма, ₸', inputMoney(Math.abs(item.signed ?? 0)));
     const day = dayField(opening ? 'Считать остаток с даты' : 'Дата', cell(item.values.Date));
-    const about = opening ? null : field('На что', 'field', item.description === DEFAULT_SPENDING ? '' : cell(item.values.Description));
+    // У записей депозита описание задаёт приложение.
+    const about = opening || isDepositRow(item.values) ? null : field('На что', 'field', item.description === DEFAULT_SPENDING ? '' : cell(item.values.Description));
     if (about) {
       about.input.placeholder = 'Например: базар';
       about.input.setAttribute('maxlength', String(DESCRIPTION_LIMIT));
@@ -199,7 +201,7 @@ export function createCashForms({ dialogs, editor, state, save, pickCategory, ca
   // ---- снятие ----
 
   /** Списание, которое может быть снятием: перевод с карты в тенге без второй стороны. */
-  const canMove = (item) => item.type === 'Transfer' && item.signed < 0 && item.currency === CASH_CURRENCY && !isLinked(item) && !isCashRow(item.values);
+  const canMove = (item) => item.type === 'Transfer' && item.signed < 0 && item.currency === CASH_CURRENCY && !isLinked(item) && !isManualAccountRow(item.values);
 
   /** Создать зачисление на «Наличные» и связать его со снятием. Счёт уже есть: вызывать через ensure. */
   function move(view, item) {

@@ -15,7 +15,7 @@ import { loadPossibleDuplicates as loadPairs, resolvePossibleDuplicate } from '.
 import { loadRecentImports as loadImports, cancelImport as cancelImportRun } from './import-cancel.js';
 import { editTransactions } from './transaction-edit.js';
 import { createCategory, seedCategories } from './categories.js';
-import { addSpending, createCashAccount, moveToCash } from './cash-operations.js';
+import { addDepositEntry, addSpending, createCashAccount, createDepositAccount, moveToCash, moveToDeposit } from './cash-operations.js';
 import { saveAccount } from './accounts.js';
 import { saveBudgets } from './budgets.js';
 import { rememberRule, saveRules } from './rules.js';
@@ -104,6 +104,10 @@ export function createSheetsLink({
     addSpending: write(addSpending),
     createCashAccount: write(createCashAccount),
     moveToCash: write(moveToCash),
+    // Депозиты без выписок
+    createDepositAccount: write(createDepositAccount),
+    addDepositEntry: write(addDepositEntry),
+    moveToDeposit: write(moveToDeposit),
     saveAccount: write(saveAccount),
     // QUEUE-20: лимиты. Читаются отдельно: они нужны не всем разделам, и ошибка в листе Budgets не должна закрывать остальные.
     loadBudgets: async () => (await readShared('Budgets')).rows.map((row) => row.values),

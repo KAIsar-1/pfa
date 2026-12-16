@@ -188,7 +188,7 @@ export function accountLabels(items, accounts = [], { reveal = false, imports = 
   };
   const label = (item) => {
     if (hidden.has(item.accountKey)) return { short: HIDDEN_LABEL, full: HIDDEN_LABEL };
-    const name = names.get(item.accountKey) || (item.accountKey === CASH_KEY ? CASH_BANK : '');
+    const name = names.get(item.accountKey) || (item.accountKey === CASH_KEY ? CASH_BANK : /^deposit-[0-9a-f]{8}$/.test(item.account) ? `Депозит ${item.bank}` : '');
     const full = item.account === DASH ? item.bank : `${item.bank}, ${item.account}`;
     return name ? { short: name, full: `${name} (${full})` } : { short: short(item), full };
   };

@@ -17,7 +17,8 @@
 import { stableUuid, IMPORT_LOCK_NAME } from './import-commit.js';
 import { cancelReason } from './import-cancel.js';
 import { EDIT_REASON, EDITABLE_FIELDS, MANUAL_FIELDS, isUserExcluded, REVIEWED } from './change-history.js';
-import { AMOUNT_LIMIT, DESCRIPTION_LIMIT, LEG_PREFIX, isCashLeg, isDay, isManualRow, isOpening } from './cash-account.js';
+import { AMOUNT_LIMIT, DESCRIPTION_LIMIT, LEG_PREFIX, isAnyOpening, isCashLeg, isDay, isLegRow, isManualRow } from './cash-account.js';
+import { isDepositLeg, legMatches } from './deposit-account.js';
 import { normalizeDescription } from './normalizer.js';
 
 export const COMMENT_LIMIT = 500;
@@ -54,6 +55,9 @@ export function editBlock(values, { imports, events }) {
       return { code: 'CANCEL_PENDING', message: 'Отмена импорта этой выписки не доведена до конца. Завершите её в разделе «Импорт».' };
     }
   }
+  if (values?.Status === 'Archived' && isDepositLeg(values)) {
+    return { code: 'CASH_LEG', message: 'Это сторона перевода на депозит, связь с которым снята. Чтобы вернуть её, откройте операцию на карте и переведите снова.' };
+  }
   if (values?.Status === 'Archived' && isCashLeg(values)) {
     return { code: 'CASH_LEG', message: 'Это зачисление от снятия, связь с которым снята. Чтобы вернуть его, откройте снятие и переведите на «Наличные».' };
   }
@@ -81,7 +85,7 @@ function checkItem(item) {
 function checkManual(values, changes) {
   if (!MANUAL_FIELDS.some((field) => Object.hasOwn(changes, field))) return;
   if (!isManualRow(values)) throw new TransactionEditError('INVALID_INPUT', 'Сумма, дата и описание взяты из выписки и не меняются.');
-  if (changes.Amount === '0' && !isOpening(values)) throw new TransactionEditError('INVALID_INPUT', 'Сумма должна быть больше нуля.');
+  if (changes.Amount === '0' && !isAnyOpening(values)) throw new TransactionEditError('INVALID_INPUT', 'Сумма должна быть больше нуля.');
 }
 
 const day = (value) => Date.parse(`${text(value)}T00:00:00.000Z`) / 86_400_000;
@@ -109,13 +113,13 @@ function checkPlan(plan, all) {
   for (const { values, next, changes } of plan) {
     const before = linkOf(values);
     const after = linkOf(next);
-    if (isOpening(values) && (next.Status !== 'Confirmed' || after || next.Type !== values.Type)) fail('CASH_OPENING', 'Остаток на начало нельзя исключить. Измените его сумму.');
+    if (isAnyOpening(values) && (next.Status !== 'Confirmed' || after || next.Type !== values.Type)) fail('CASH_OPENING', 'Остаток на начало нельзя исключить. Измените его сумму.');
     if (before && before === after && (next.Status === 'Archived' || next.Type !== values.Type)) fail('TRANSFER_LINKED', 'Операция связана с переводом. Сначала снимите связь.');
     if (before !== after) {
       if (before) unlinked.add(before);
       if (after) linked.set(after, [...(linked.get(after) ?? []), { before, next }]);
     }
-    if (isCashLeg(values) && (next.Status === 'Confirmed') !== Boolean(after)) fail('CASH_LEG', 'Зачисление на «Наличные» учитывается только вместе со своим снятием.');
+    if (isLegRow(values) && (next.Status === 'Confirmed') !== Boolean(after)) fail('CASH_LEG', isDepositLeg(values) ? 'Сторона депозита учитывается только вместе со своей операцией на карте.' : 'Зачисление на «Наличные» учитывается только вместе со своим снятием.');
     if (next.Type !== values.Type && ![values.Type, next.Type].every((type) => TYPES_BY_DIRECTION[values.Direction]?.includes(type))) fail('INVALID_INPUT', 'Такой тип не подходит к этой операции.');
     const typed = Object.hasOwn(changes, 'Type');
     if ((typed || changes.CategoryID) && text(next.CategoryID) && !['Expense', 'Income'].includes(next.Type)) fail('INVALID_INPUT', 'Категория есть только у расходов и доходов.');
@@ -135,7 +139,7 @@ function checkPlan(plan, all) {
     const debit = sides.find(({ next }) => next.Direction === 'Debit')?.next;
     const credit = sides.find(({ next }) => next.Direction === 'Credit')?.next;
     const ok = sides.length === 2 && debit && credit && sides.every(({ before, next }) => !before && next.Type === 'Transfer' && next.Status === 'Confirmed')
-      && (!isCashLeg(credit) || text(credit.TransactionID) === `${LEG_PREFIX}${text(debit.TransactionID)}`) && canPair(debit, credit) && transferId === pairTransferId(text(debit.TransactionID), text(credit.TransactionID));
+      && (!isCashLeg(credit) || text(credit.TransactionID) === `${LEG_PREFIX}${text(debit.TransactionID)}`) && legMatches(debit, credit) && canPair(debit, credit) && transferId === pairTransferId(text(debit.TransactionID), text(credit.TransactionID));
     if (!ok) fail('PAIR_CONFLICT', 'Эти операции нельзя связать как перевод. Обновите список.');
     result.push({ transferId, status: 'Confirmed', debit, credit });
   }

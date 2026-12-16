@@ -330,6 +330,7 @@ export function mountReviewSection({ root, documentRef = document, windowRef = d
 
   function content(card, redraw) {
     if (card.cash) return cashContent(card);
+    if (card.deposit) return depositContent(card);
     if (card.pair) return pairContent(card);
     if (card.kind === 'refund') return refundContent(card);
     return groupContent(card, redraw);
@@ -381,6 +382,27 @@ export function mountReviewSection({ root, documentRef = document, windowRef = d
         button('secondary', 'Между своими счетами', () => single('Transfer', 'Отмечено как перевод между своими счетами')),
         button('secondary', 'Это расход', () => single('Expense', 'Записано в расходы')),
         button('primary', 'Перевести на «Наличные»', () => edit.cash.ensure(() => answer(card, () => edit.cash.move(null, item)))),
+      ),
+    ];
+  }
+
+  /** Перевод, похожий на депозит: связать с депозитом или ответить, что это другое. */
+  function depositContent(card) {
+    const [item] = card.ops;
+    const out = item.signed < 0;
+    const single = (type, message) => save(card, [edit.change(item, typeChanges(item, type))], message);
+    const known = card.suggested ? edit.deposit.list().find((entry) => entry.key === card.suggested) : null;
+    return [
+      head(item.description, known ? `В прошлый раз такой перевод был ${out ? 'на' : 'с'} «${known.label}».` : '', out ? 'На депозит?' : 'С депозита?'),
+      rows(card),
+      hint(out ? 'Перевод на свой депозит — не расход: деньги остались вашими, остаток депозита вырастет.' : 'Деньги со своего депозита — не доход: остаток депозита уменьшится.'),
+      actions(
+        button('secondary', 'Между своими счетами', () => single('Transfer', 'Отмечено как перевод между своими счетами')),
+        button('secondary', out ? 'Это расход' : 'Это доход', () => single(out ? 'Expense' : 'Income', out ? 'Записано в расходы' : 'Записано в доходы')),
+        button('primary', known ? `${out ? 'На' : 'С'} «${known.label}»` : out ? 'На депозит' : 'С депозита', () => {
+          const run = (account) => answer(card, () => edit.deposit.move(null, item, account));
+          if (known) run(known); else edit.deposit.pick(item, run, card.suggested);
+        }),
       ),
     ];
   }

@@ -34,6 +34,8 @@ export function cardStyle(view) {
   const style = BANK_STYLES.find(([, test]) => test.test(view.bank ?? ''))?.[0] ?? 'other';
   // У Freedom две карты: Deposit card (бирюзовая) и Super Card (чёрная). Какая — пишет парсер в ParserVersion
   // последней выписки; без неё — Super Card (пока поддержана только её выписка).
+  // Депозит без выписок (16.12.2026) — в цветах своего банка; у Freedom — бирюзовая Deposit card.
+  if (view.isDeposit) return style === 'freedom' ? 'freedom-deposit' : style;
   if (style === 'freedom') return /deposit/i.test(cell(view.lastImport?.ParserVersion)) ? 'freedom-deposit' : 'freedom-super';
   // У Home Credit кредитка Озен — свой вид. Парсер пишет «homecredit-credit/1.0» или «homecredit-debit/1.0»;
   // в «homecredit» уже есть «credit», поэтому проверка по «-credit/». Без выписки — обычная карточка.
@@ -126,7 +128,9 @@ export function mountAccountsSection({ root, documentRef = document, windowRef =
   const addCash = button('secondary', '+ Наличные', () => edit.cash.createAccount({ returnFocus: () => openers.get(views.find((view) => view.isCash)?.key) ?? addCash }));
   addCash.setAttribute('aria-label', 'Добавить счёт «Наличные»');
   addCash.hidden = true;
-  actionsRoot?.replaceChildren(addCash);
+  const addDeposit = button('secondary', '+ Депозит', () => edit.deposit.create({ returnFocus: () => addDeposit }));
+  addDeposit.setAttribute('aria-label', 'Добавить депозит');
+  actionsRoot?.replaceChildren(addCash, addDeposit);
 
   const edit = createOperationEditor({
     dialogs, editor, onApplied, focusItem: () => focusAccount(views.find((view) => view.isCash)?.key),
@@ -235,6 +239,7 @@ export function mountAccountsSection({ root, documentRef = document, windowRef =
   const metaOf = (view) => [view.label.startsWith(view.bank) ? '' : [view.bank, view.tail].filter(Boolean).join(' ·· '), view.currency].filter(Boolean).join(' · ');
   function balanceNote(view) {
     if (view.isCash) return view.balance.minor === null ? 'остаток на начало не указан' : 'по записанным операциям';
+    if (view.isDeposit) return 'по вашим записям, без выписки';
     if (view.isCredit && view.available !== null && view.creditLimit === null) return 'кредитка: укажите кредитный лимит в карточке счёта';
     if (view.isCredit && view.balance.minor !== null) return `долг по выписке от ${view.balance.date || DASH}`;
     if (view.balance.minor !== null) return `по выписке от ${view.balance.date || DASH}`;
@@ -302,6 +307,11 @@ export function mountAccountsSection({ root, documentRef = document, windowRef =
       const limit = button('secondary', '+ Бюджет', () => openLimit(view));
       limit.setAttribute('aria-label', `Добавить лимит для счёта «${view.label}»`);
       actions.append(link, limit);
+      if (view.isDeposit) {
+        const add = button('primary', '+ Проценты', () => edit.deposit.interest(view, { returnFocus: () => openers.get(view.key) }));
+        add.setAttribute('aria-label', `Записать проценты по «${view.label}»`);
+        actions.replaceChildren(...[brand, link, add].filter(Boolean));
+      }
       if (view.isCash) {
         const spend = button('primary', '+ Трата', () => edit.cash.spend({ returnFocus: () => openers.get(view.key) }));
         spend.setAttribute('aria-label', 'Записать трату наличными');
@@ -373,7 +383,16 @@ export function mountAccountsSection({ root, documentRef = document, windowRef =
     totalRow.append(totalInput, totalText);
 
     const facts = make('div', 'ed-sec');
-    if (view.isCash) {
+    if (view.isDeposit) {
+      facts.append(fact('Банк', view.bank), fact('Валюта', view.currency));
+      if (view.opening) facts.append(fact(`Остаток на начало, ${parseDate(cell(view.opening.Date))?.text ?? DASH}`, formatPlain(view.opening.Amount, view.currency)));
+      const row = make('div', 'btns');
+      row.append(
+        button('secondary', 'Изменить остаток', () => { dialog.close(); edit.deposit.setBalance(view, { returnFocus: () => openers.get(view.key) }); }),
+        button('secondary', '+ Проценты', () => { dialog.close(); edit.deposit.interest(view, { returnFocus: () => openers.get(view.key) }); }),
+      );
+      facts.append(row, make('p', 'muted tiny field-note', 'Выписки по депозиту нет: остаток меняют переводы с карты на депозит и обратно (свяжите их в «Проверке» или в карточке операции), проценты и «Изменить остаток», если вы посмотрели точную сумму в приложении банка.'));
+    } else if (view.isCash) {
       facts.append(fact('Валюта', view.currency));
       if (view.opening) {
         facts.append(fact(`Остаток на начало, ${parseDate(cell(view.opening.Date))?.text ?? DASH}`, formatPlain(view.opening.Amount, view.currency)));
@@ -435,6 +454,7 @@ export function mountAccountsSection({ root, documentRef = document, windowRef =
     generation += 1;
     dialogs.destroy();
     addCash.remove();
+    addDeposit.remove();
     section.remove();
   }
 

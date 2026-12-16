@@ -9,7 +9,9 @@
 import { editBlock, pairTransferId } from '../js/transaction-edit.js';
 import { EDIT_REASON, REVIEWED, appliedEvents, isManualCategory } from '../js/change-history.js';
 import { invertRules, isPattern } from '../js/rules.js';
-import { DEFAULT_SPENDING, isCashLeg, isCashRow, isManualRow, isOpening, isSpending } from '../js/cash-account.js';
+import { DEFAULT_SPENDING, isAnyOpening, isCashLeg, isCashRow, isLegRow, isManualAccountRow, isManualRow, isOpening, isSpending } from '../js/cash-account.js';
+import { isDepositLeg, isDepositOpening, isDepositRow } from '../js/deposit-account.js';
+import { createDepositForms } from './deposit-form.js';
 import { createCashForms } from './cash-form.js';
 import { DASH, HIDDEN_LABEL, categoryLook, fold, formatPlain, hasCategory, hiddenAccounts, isEditable, isLinked, ofOperations, parseDate, plural, similarTo, typeChanges, typeLabel, typeOptions } from './operations-model.js';
 import { pairFinder, purchasesFor, usableItems } from './review-model.js';
@@ -433,7 +435,7 @@ export function createOperationEditor({ dialogs, editor, state, onApplied, onCat
           return block ? null : button('primary', 'Вернуть в учёт', () => save(view, { items: [change(item, { Status: 'Confirmed' })], reason: EDIT_REASON.RESTORE, message: 'Операция снова учитывается' }));
         }
         if (readOnly) return null;
-        return [isOpening(item.values) ? null : button('danger', 'Исключить из учёта', () => exclude([item], view)), button('primary', 'Сохранить', submit)];
+        return [isAnyOpening(item.values) ? null : button('danger', 'Исключить из учёта', () => exclude([item], view)), button('primary', 'Сохранить', submit)];
       },
     });
 
@@ -472,18 +474,21 @@ export function createOperationEditor({ dialogs, editor, state, onApplied, onCat
   function accountText(item, labels) {
     const label = labels.get(item.accountKey) ?? DASH;
     if (hiddenAccounts(state().accounts).has(item.accountKey)) return HIDDEN_LABEL;
-    if (item.account === DASH || isCashRow(item.values)) return label;
+    if (item.account === DASH || isManualAccountRow(item.values)) return label;
     const full = `${item.bank}, ${item.account}`;
     return label === full || label.startsWith(`${item.bank} ··`) ? full : label.includes(full) ? label : `${label} (${full})`;
   }
   function originText(item) {
     if (isOpening(item.values)) return 'С этой даты считается остаток наличных. Доходом эта сумма не считается.';
+    if (isDepositOpening(item.values)) return 'С этой даты считается остаток депозита. Доходом эта сумма не считается.';
+    if (isDepositLeg(item.values)) return 'Запись создана приложением, когда вы связали перевод на карте с депозитом.';
+    if (isDepositRow(item.values)) return 'Запись внесена вручную.';
     if (isCashLeg(item.values)) return 'Запись создана приложением, когда вы перевели снятие на «Наличные».';
     if (isCashRow(item.values)) return isLinked(item) ? 'Запись внесена вручную. Пока она связана с переводом, сумма и дата не меняются.' : 'Запись внесена вручную.';
     return 'Дата, сумма, счёт и описание взяты из выписки и не меняются.';
   }
   /** Снять связь. Зачисление на «Наличные» без своего снятия не учитывается. */
-  const unlinkChanges = (entry) => ({ TransferID: '', ...(isCashLeg(entry.values) ? { Status: 'Archived' } : {}) });
+  const unlinkChanges = (entry) => ({ TransferID: '', ...(isLegRow(entry.values) ? { Status: 'Archived' } : {}) });
 
   /** Вторая сторона перевода: показать и снять связь или связать, если подходящая операция есть. */
   function transferBlock(item, readOnly, getView) {
@@ -501,6 +506,10 @@ export function createOperationEditor({ dialogs, editor, state, onApplied, onCat
       return box;
     }
     const toCash = !readOnly && cash.canMove(item);
+    if (!readOnly && deposit.canMove(item)) {
+      box.append(make('p', 'muted tiny', item.signed < 0 ? 'Если деньги ушли на ваш депозит, свяжите перевод с ним: остаток депозита вырастет.' : 'Если деньги пришли с вашего депозита, свяжите перевод с ним: остаток депозита уменьшится.'),
+        button('secondary', item.signed < 0 ? 'Это на депозит' : 'Это с депозита', () => deposit.pick(item, (account) => deposit.move(getView(), item, account))));
+    }
     const options = readOnly ? [] : pairFinder(usableItems(items, { events, imports }), events)(item, { all: true });
     if (toCash) {
       box.append(make('p', 'muted tiny', 'Если это снятие в банкомате, переведите его на «Наличные»: расходом станет то, что вы купите.'),
@@ -556,7 +565,7 @@ export function createOperationEditor({ dialogs, editor, state, onApplied, onCat
 
   /** Какие операции можно менять и почему остальные пропускаем. */
   function split(list) {
-    const usable = list.filter((item) => !item.archived && !blockOf(item) && !isOpening(item.values));
+    const usable = list.filter((item) => !item.archived && !blockOf(item) && !isAnyOpening(item.values));
     return { usable, skipped: list.length - usable.length };
   }
   const skippedNote = (count, why) => (count > 0 ? make('p', 'muted tiny', `Пропустим: ${count}. ${why}`) : null);
@@ -698,6 +707,7 @@ export function createOperationEditor({ dialogs, editor, state, onApplied, onCat
   }
 
   const cash = createCashForms({ dialogs, editor, state, save, pickCategory, categoryTag, newId, unlinkChanges });
+  const deposit = createDepositForms({ dialogs, editor, state, save, newId, unlinkChanges });
 
-  return Object.freeze({ cash, openCard, bulkCategory, bulkComment, bulkType, exclude, tag, categoryTag, save, change, linkPair, pickCategory, pickPurchase, canRule, ruleOf, ruleRow });
+  return Object.freeze({ cash, deposit, openCard, bulkCategory, bulkComment, bulkType, exclude, tag, categoryTag, save, change, linkPair, pickCategory, pickPurchase, canRule, ruleOf, ruleRow });
 }

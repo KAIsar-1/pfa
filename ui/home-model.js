@@ -3,7 +3,7 @@
  * Суммы — целые тиыны, валюты не складываются. Считаются только операции со статусом Confirmed; переводы — не доход
  * и не расход; привязанный возврат уменьшает расход в свой день, в категории исходной покупки.
  */
-import { CASH_CURRENCY, isOpening } from '../js/cash-account.js';
+import { CASH_CURRENCY, isAnyOpening as isOpening } from '../js/cash-account.js';
 import { accountViews, balanceTotals, finishedImports } from './accounts-model.js';
 import { daysBetween } from './balance-days.js';
 import { categoryLook, findItems, formatShort, monthTitle, monthsOf, parseDate, refundsOf } from './operations-model.js';

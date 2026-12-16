@@ -5,6 +5,8 @@
 //   cash-out-<uuid>     — трата, внесённая вручную; ключ создаётся при открытии формы;
 //   cash-in-<снятие>    — зачисление от снятия в банкомате: живёт, только пока связано со своим снятием.
 
+import { isDepositLeg, isDepositManual, isDepositOpening, isDepositRow } from './deposit-account.js';
+
 export const CASH_BANK = 'Наличные';
 export const CASH_ACCOUNT_ID = 'cash';
 export const CASH_KEY = `${CASH_BANK}|${CASH_ACCOUNT_ID}`;
@@ -25,8 +27,14 @@ export const isCashRow = (values) => text(values?.Bank) === CASH_BANK && text(va
 export const isOpening = (values) => isCashRow(values) && id(values) === OPENING_ID;
 export const isCashLeg = (values) => isCashRow(values) && id(values).startsWith(LEG_PREFIX);
 export const isSpending = (values) => isCashRow(values) && id(values).startsWith(SPENDING_PREFIX);
-/** Строка внесена пользователем: у неё можно менять сумму, дату и описание. */
-export const isManualRow = (values) => isOpening(values) || (isSpending(values) && text(values.TransferID).trim() === '');
+/** Строка внесена пользователем: у неё можно менять сумму, дату и описание. Депозиты (js/deposit-account.js) — тоже. */
+export const isManualRow = (values) => isOpening(values) || (isSpending(values) && text(values.TransferID).trim() === '') || isDepositManual(values);
+/** Остаток на начало «Наличных» или депозита: не доход и не исключается. */
+export const isAnyOpening = (values) => isOpening(values) || isDepositOpening(values);
+/** Вторая сторона, созданная приложением (снятие на «Наличные», перевод на депозит или с него): учитывается только вместе со связью. */
+export const isLegRow = (values) => isCashLeg(values) || isDepositLeg(values);
+/** Строка счёта, который ведётся вручную: «Наличные» или депозит. */
+export const isManualAccountRow = (values) => isCashRow(values) || isDepositRow(values);
 
 /** Настоящий календарный день YYYY-MM-DD. */
 export function isDay(value) {

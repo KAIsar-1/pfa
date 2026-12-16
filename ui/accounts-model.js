@@ -6,6 +6,7 @@
  */
 import { cancelReason } from '../js/import-cancel.js';
 import { CASH_BANK, CASH_CURRENCY, CASH_KEY, cashBalance } from '../js/cash-account.js';
+import { depositBalance, isDepositId } from '../js/deposit-account.js';
 import { DASH, accountLabels, accountOfRow, fold, hiddenAccounts, parseDate, totalsOf } from './operations-model.js';
 
 const cell = (value) => (value == null ? '' : String(value));
@@ -64,28 +65,33 @@ export function accountViews(items, { imports = [], events = [], accounts = [] }
   }
   const hidden = hiddenAccounts(accounts);
   const labels = accountLabels([...byKey.values()].map((view) => ({ bank: view.bank, account: view.accountId, accountKey: view.key })), accounts, { reveal: true, imports: finished });
-  const cash = cashBalance(items.map((item) => item.values));
+  const values = items.map((item) => item.values);
+  const cash = cashBalance(values);
   const views = [...byKey.values()].map((view) => {
     const row = rows.get(view.key) ?? null;
-    const isCash = view.key === CASH_KEY;
     const own = finished.filter((entry) => accountOfRow(entry).accountKey === view.key);
-    const currency = isCash ? CASH_CURRENCY : [...view.currencies].sort((a, b) => b[1] - a[1])[0]?.[0] ?? (cell(row?.Currency).trim().toUpperCase() || CASH_CURRENCY);
+    // Депозит без выписок ведётся вручную, как «Наличные» (16.12.2026).
+    const deposit = isDepositId(view.accountId) && !own.length ? depositBalance(values, view.bank, view.accountId) : null;
+    const isDeposit = deposit !== null;
+    const manual = isDeposit ? deposit : view.key === CASH_KEY ? cash : null;
+    const isCash = view.key === CASH_KEY;
+    const currency = isCash || isDeposit ? CASH_CURRENCY : [...view.currencies].sort((a, b) => b[1] - a[1])[0]?.[0] ?? (cell(row?.Currency).trim().toUpperCase() || CASH_CURRENCY);
     const total = totalsOf(view.items.filter((item) => !month || item.month === month), view.items).get(currency) ?? { income: 0, expense: 0 };
     // Кредитка (16.12.2026): в выписке доступная сумма. Остаток счёта = доступная − кредитный лимит
     // из карточки счёта (долг со знаком минус); без лимита остаток не известен.
-    const isCredit = !isCash && /-credit\//.test(cell(own[0]?.ParserVersion));
+    const isCredit = !manual && /-credit\//.test(cell(own[0]?.ParserVersion));
     const limitCell = cell(row?.CreditLimit).trim();
     const creditLimit = limitCell !== '' && Number.isSafeInteger(Number(limitCell)) ? Number(limitCell) : null;
-    const statement = isCash ? null : statementBalance(own);
+    const statement = manual ? null : statementBalance(own);
     const available = isCredit ? statement.minor : null;
-    const balance = isCash ? { minor: cash.exists ? cash.minor : null, date: '' }
+    const balance = manual ? { minor: manual.exists ? manual.minor : null, date: '' }
       : isCredit ? { minor: available !== null && creditLimit !== null ? available - creditLimit : null, date: statement.date }
         : statement;
     return {
-      key: view.key, bank: view.bank, accountId: view.accountId, currency, isCash, active: !hidden.has(view.key), label: labels.get(view.key),
-      name: cell(row?.AccountName).trim(), savedName: cell(row?.AccountName), tail: isCash ? '' : tailOf(view.accountId),
+      key: view.key, bank: view.bank, accountId: view.accountId, currency, isCash, isDeposit, active: !hidden.has(view.key), label: labels.get(view.key),
+      name: cell(row?.AccountName).trim(), savedName: cell(row?.AccountName), tail: manual ? '' : tailOf(view.accountId),
       balance, isCredit, available, creditLimit, inTotal: inTotalOf(row, isCredit), inTotalSaved: totalCell(row),
-      opening: isCash ? cash.opening : null, lastImport: own[0] ?? null, income: total.income, expense: total.expense,
+      opening: manual ? manual.opening : null, lastImport: own[0] ?? null, income: total.income, expense: total.expense,
     };
   });
   // Решение владельца (15.12.2026): где больше денег, тот выше. Скрытые — в конце; тенге раньше других валют

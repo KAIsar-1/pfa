@@ -10,7 +10,7 @@
  * editor (js/sheets-link.js) — категории, история и запись правок; без него список только для чтения.
  * Модуль ничего не знает о сети и авторизации. Весь текст выводится через textContent.
  */
-import { OPENING_TYPE, isOpening } from '../js/cash-account.js';
+import { OPENING_TYPE, isAnyOpening as isOpening } from '../js/cash-account.js';
 import { createDialogs } from './dialogs.js';
 import { createIcon } from './icons.js';
 import { createOperationEditor } from './operation-editor.js';

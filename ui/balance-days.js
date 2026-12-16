@@ -6,7 +6,7 @@
  * Все даты здесь — строки YYYY-MM-DD, суммы — целые тиыны.
  */
 import { isUserExcluded } from '../js/change-history.js';
-import { CASH_CURRENCY, isCashRow, isOpening } from '../js/cash-account.js';
+import { CASH_CURRENCY, isManualAccountRow, isOpening } from '../js/cash-account.js';
 import { accountOfRow, parseDate } from './operations-model.js';
 
 const DAY = 86_400_000;
@@ -28,7 +28,7 @@ export function movesOf(view, items, events = []) {
   return items.filter((item) => {
     if (item.accountKey !== view.key || item.signed === null || item.currency !== view.currency || !item.dateKey) return false;
     if (item.values.Status === 'Confirmed') return true;
-    return !view.isCash && isUserExcluded(item.values, events);
+    return !view.isCash && !view.isDeposit && isUserExcluded(item.values, events);
   });
 }
 
@@ -59,13 +59,13 @@ function anchorsOf(own) {
 export function accountBalanceDays(view, items, { statements = [], events = [] } = {}) {
   const moves = movesOf(view, items, events);
   const result = { days: new Map(), from: '', to: '', mismatches: [], gaps: [], doubtful: false };
-  return view.isCash ? cashDays(view, moves, result) : bankDays(view, moves, statements, result);
+  return view.isCash || view.isDeposit ? cashDays(view, moves, result) : bankDays(view, moves, statements, result);
 }
 
 function cashDays(view, moves, result) {
   const since = cell(view.opening?.Date).trim();
   if (!view.opening || !isDay(since)) return result;
-  const own = moves.filter((item) => isCashRow(item.values) && item.currency === CASH_CURRENCY && dayOf(item) >= since);
+  const own = moves.filter((item) => isManualAccountRow(item.values) && item.currency === CASH_CURRENCY && dayOf(item) >= since);
   const sums = sumByDay(own);
   result.from = since;
   result.to = own.reduce((max, item) => (dayOf(item) > max ? dayOf(item) : max), since);
