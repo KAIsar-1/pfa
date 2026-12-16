@@ -39,3 +39,13 @@ test('новый парсер в списке подхватывается бе�
   const fake = { BANK: 'TestBank', detect: (pages) => pages[0]?.items[0]?.str.includes('TESTBANK'), parse: () => 'ok' };
   assert.equal(pickParser(page('TESTBANK statement'), [...PARSERS, fake]), fake);
 });
+
+test('название чужого банка в описании перевода не делает выписку выпиской этого банка', () => {
+  const p = (n, text) => ({ pageNumber: n, items: [{ str: text, width: 100, height: 8, transform: [1, 0, 0, 1, 20, 700] }] });
+  // Как в настоящей выписке Forte: «Freedom Bank» в описании перевода на первой странице.
+  assert.notEqual(pickParser([p(1, 'Перевод на карту АО Freedom Bank Kazakhstan')]).BANK, 'Freedom');
+  // Как в выписке Home Credit: «Kaspi Bank» в описании на второй странице.
+  const homeCredit = [p(1, 'АО «Home Credit Bank» БИК INLMKZKA'), p(2, 'Перевод в АО Kaspi Bank')];
+  assert.equal(PARSERS.filter((parser) => parser.detect(homeCredit)).length <= 1, true);
+  assert.notEqual(PARSERS.find((parser) => parser.detect(homeCredit))?.BANK, 'Kaspi');
+});

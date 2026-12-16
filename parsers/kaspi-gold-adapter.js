@@ -3,7 +3,8 @@ import { pagesText } from "./text.js";
 
 // Контракт парсера (docs/PARSER-SPEC.md, п. 3).
 export const BANK = "Kaspi";
-export const detect = (pages) => /kaspi/i.test(pagesText(pages));
+// Только первая страница: «Kaspi Bank» встречается в описаниях переводов в выписках других банков.
+export const detect = (pages) => /kaspi gold/i.test(pagesText((pages ?? []).slice(0, 1)));
 export const parse = (pages) => parseKaspiGoldStatement(pages);
 
 /**

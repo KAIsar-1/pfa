@@ -3,7 +3,12 @@ import { pagesText } from './text.js';
 
 // Контракт парсера (docs/PARSER-SPEC.md, п. 3).
 export const BANK = 'Freedom';
-export const detect = (pages) => /фридом банк|freedom bank|super card|deposit card/i.test(pagesText(pages));
+// Только первая страница и не по названию банка: «Freedom Bank» бывает в описаниях переводов
+// в выписках других банков (Forte). Нужен БИК Freedom или название карты Freedom.
+export const detect = (pages) => {
+  const first = pagesText((pages ?? []).slice(0, 1));
+  return /KSNVKZKA/.test(first) || /(super|deposit)\s*card|депозитн\S* карт/i.test(first);
+};
 export const parse = (pages) => parseFreedomStatement(pages);
 
 /**
