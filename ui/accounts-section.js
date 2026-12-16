@@ -23,6 +23,9 @@ import { DASH, accountLabels, formatPlain, formatSigned, mergeRows, monthTitle, 
 export const BANK_STYLES = [
   ['kaspi', /^kaspi/i],
   ['freedom', /^freedom/i],
+  ['halyk', /^halyk/i],
+  ['homecredit', /^home\s*credit/i],
+  ['forte', /^forte/i],
 ];
 
 /** Класс оформления карточки: наличные — свой, банк — из BANK_STYLES, иначе обычный. */

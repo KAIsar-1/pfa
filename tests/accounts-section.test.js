@@ -366,8 +366,8 @@ test('каркас: «Счета» — ссылка меню; «Операции
 
 test('оформление карточки: банк по названию, наличные отдельно, неизвестный банк — обычное', () => {
   assert.equal(cardStyle({ bank: 'Kaspi' }), 'kaspi');
-  assert.equal(cardStyle({ bank: 'Halyk Bank' }), 'other', 'свой вид — вместе с парсером банка');
-  assert.equal(cardStyle({ bank: 'Kaspi', isCash: true }), 'cash');
+  assert.equal(cardStyle({ bank: 'Jusan Bank' }), 'other', 'свой вид — вместе с парсером банка');
+  assert.equal(cardStyle({ bank: 'Halyk Bank' }), 'halyk');  assert.equal(cardStyle({ bank: 'Kaspi', isCash: true }), 'cash');
   assert.equal(cardStyle({ bank: 'Неизвестный' }), 'other');
   assert.equal(cardStyle({}), 'other');
 });
@@ -377,7 +377,7 @@ test('Freedom: у счёта Freedom своё оформление карточ�
   assert.equal(cardStyle({ bank: 'Freedom', isCash: false, lastImport: { ParserVersion: 'freedom-supercard/1.1' } }), 'freedom-super');
   assert.equal(cardStyle({ bank: 'Freedom', isCash: false, lastImport: { ParserVersion: 'freedom-deposit/1.1' } }), 'freedom-deposit');
   assert.equal(cardStyle({ bank: 'Kaspi', isCash: false }), 'kaspi');
-  assert.equal(cardStyle({ bank: 'Halyk', isCash: false }), 'other');
+  assert.equal(cardStyle({ bank: 'Jusan', isCash: false }), 'other');
 });
 
 test('Freedom: счета в тенге и долларах — одна карточка, доллары строкой ниже; Kaspi не объединяется', () => {

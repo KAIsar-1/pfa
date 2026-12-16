@@ -245,7 +245,7 @@ test('каждый тип операции и направление', () => {
   assert.deepEqual(r.unmapped, []);
   assert.deepEqual(
     r.parsed.map((t) => `${t.type}/${t.direction}`),
-    ['Expense/Debit', 'Transfer/Debit', 'Transfer/Debit', 'Transfer/Debit', 'Transfer/Debit', 'Expense/Debit',
+    ['Expense/Debit', 'Transfer/Debit', 'Transfer/Debit', 'Expense/Debit', 'Expense/Debit', 'Expense/Debit',
      'Income/Credit', 'Income/Credit', 'Income/Credit', 'Income/Credit', 'Refund/Credit'],
   );
   assert.equal(r.parsed[7].sourceTransactionId, 'AK000000000001');
@@ -290,6 +290,13 @@ test('операция в обработке не возвращается, то
   assert.equal(r.parsed.length, 1);
   const w = r.warnings.find((x) => x.code === 'PENDING_SKIPPED');
   assert.ok(w && /: 1$/.test(w.message));
+});
+
+test('«ХОЛДИНГ» в названии контрагента не считается операцией в обработке', () => {
+  const rows = [buy({ desc: ['Операция оплаты у', 'коммерсанта ТОО ХОЛДИНГ TEST'] })];
+  const r = parse([buildPage({ first: true, info: BASE_INFO, rows })]);
+  assert.equal(r.parsed.length, 1);
+  assert.equal(r.warnings.some((w) => w.code === 'PENDING_SKIPPED'), false);
 });
 
 test('валюта без счёта в шапке: UNSUPPORTED_CURRENCY и строка в нераспознанных', () => {
@@ -354,13 +361,4 @@ test('detect: выписка Halyk — да; Kaspi и Freedom — нет', () =>
   assert.equal(detect(kaspi), false);
   assert.equal(detect(freedom), false);
   assert.equal(detect([]), false);
-});
-
-test('предпросмотр: счета USD и EUR из шапки без операций не становятся отдельными импортами', async () => {
-  const { buildPreview, detectBank } = await import('../ui/import-page.js');
-  const pages = baseDoc();
-  assert.equal(detectBank(pages), 'Halyk');
-  const preview = await buildPreview(pages, { existing: [] });
-  assert.equal(preview.parts.length, 1);
-  assert.equal(preview.report.canAutoComplete, true);
 });

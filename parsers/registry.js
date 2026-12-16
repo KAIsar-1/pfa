@@ -5,8 +5,10 @@
 import * as kaspi from './kaspi-gold-adapter.js';
 import * as freedom from './freedom-adapter.js';
 import * as halyk from './halyk-adapter.js';
+import * as homecredit from './homecredit-adapter.js';
+import * as forte from './forte-adapter.js';
 
-export const PARSERS = Object.freeze([kaspi, freedom,halyk]);
+export const PARSERS = Object.freeze([kaspi, freedom, halyk, homecredit, forte]);
 
 // Если ни один парсер не узнал выписку, как раньше пробуем Kaspi Gold: он остановит импорт
 // понятной ошибкой «Не удалось прочитать данные шапки выписки».
