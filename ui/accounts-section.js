@@ -35,6 +35,9 @@ export function cardStyle(view) {
   // У Freedom две карты: Deposit card (бирюзовая) и Super Card (чёрная). Какая — пишет парсер в ParserVersion
   // последней выписки; без неё — Super Card (пока поддержана только её выписка).
   if (style === 'freedom') return /deposit/i.test(cell(view.lastImport?.ParserVersion)) ? 'freedom-deposit' : 'freedom-super';
+  // У Home Credit кредитка Озен — свой вид. Парсер пишет «homecredit-credit/1.0» или «homecredit-debit/1.0»;
+  // в «homecredit» уже есть «credit», поэтому проверка по «-credit/». Без выписки — обычная карточка.
+  if (style === 'homecredit') return /-credit\//.test(cell(view.lastImport?.ParserVersion)) ? 'homecredit-ozen' : 'homecredit';
   return style;
 }
 

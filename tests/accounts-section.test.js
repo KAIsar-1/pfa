@@ -440,3 +440,10 @@ test('кредитка: остаток — доступная сумма мин�
   assert.match(textOf(ctx.dialogs().at(-1)), /Лимит — сумма в тенге/);
   ctx.section.destroy();
 });
+
+test('Home Credit: кредитка Озен — свой вид по ParserVersion последней выписки; дебетовая и без выписки — обычный', () => {
+  assert.equal(cardStyle({ bank: 'Home Credit', isCash: false }), 'homecredit', 'без выписки');
+  assert.equal(cardStyle({ bank: 'Home Credit', isCash: false, lastImport: { ParserVersion: 'homecredit-debit/1.0;card=4110' } }), 'homecredit');
+  assert.equal(cardStyle({ bank: 'Home Credit', isCash: false, lastImport: { ParserVersion: 'homecredit-credit/1.0;card=5220' } }), 'homecredit-ozen');
+  assert.equal(cardStyle({ bank: 'Home Credit', isCash: false, lastImport: { ParserVersion: 'homecredit/1.0' } }), 'homecredit', 'слово homecredit само по себе не кредитка');
+});
