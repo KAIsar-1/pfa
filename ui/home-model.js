@@ -182,13 +182,15 @@ export function homeData(items, context, { month = '', accounts = new Set() } = 
 
   const ownViews = views.filter((view) => view.currency === currency);
   const balances = balanceTotals(views);
-  const oldest = ownViews.filter((view) => view.balance.minor !== null && view.lastImport).map((view) => cell(view.lastImport.PeriodEnd)).sort()[0] ?? '';
+  const oldest = ownViews.filter((view) => view.inTotal !== false && view.balance.minor !== null && view.lastImport).map((view) => cell(view.lastImport.PeriodEnd)).sort()[0] ?? '';
   const days = periodDays(month, range);
   const shown = own.filter((item) => !item.archived && !isOpening(item.values));
   return {
     month, range, months, views, currency, totals, previous,
     hasData: months.length > 0 || views.length > 0,
-    balance: { minor: balances.totals.get(currency) ?? null, unknown: ownViews.filter((view) => view.balance.minor === null).length, oldest },
+    balance: { minor: balances.totals.get(currency) ?? null, unknown: ownViews.filter((view) => view.inTotal !== false && view.balance.minor === null).length, oldest, debt: balances.debt.get(currency) ?? null },
+    // Остаток по дням — только счета, которые входят в общий остаток.
+    balanceViews: views.filter((view) => view.inTotal !== false),
     others: currencies.slice(1).map((code) => {
       const { income, expense } = periodTotals(own, refunds, code);
       return { currency: code, income, expense, balance: balances.totals.get(code) ?? null };

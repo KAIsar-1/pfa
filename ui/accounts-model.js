@@ -22,6 +22,14 @@ export function finishedImports(imports, events) {
 }
 
 /** Остаток по выписке. При одинаковом конце периода берётся загруженная позже, в которой остаток есть. */
+/** Accounts.InTotal: true, false или null — не задан. */
+const totalCell = (row) => {
+  const value = row?.InTotal;
+  return value === true || value === 'TRUE' || value === 'true' ? true : value === false || value === 'FALSE' || value === 'false' ? false : null;
+};
+/** Входит ли счёт в общий остаток (решение владельца 16.12.2026): кредитка — нет, остальные — да, если не выбрано иначе. */
+const inTotalOf = (row, isCredit) => totalCell(row) ?? !isCredit;
+
 function statementBalance(own) {
   const [latest] = own;
   if (!latest) return { minor: null, date: '' };
@@ -76,7 +84,7 @@ export function accountViews(items, { imports = [], events = [], accounts = [] }
     return {
       key: view.key, bank: view.bank, accountId: view.accountId, currency, isCash, active: !hidden.has(view.key), label: labels.get(view.key),
       name: cell(row?.AccountName).trim(), savedName: cell(row?.AccountName), tail: isCash ? '' : tailOf(view.accountId),
-      balance, isCredit, available, creditLimit,
+      balance, isCredit, available, creditLimit, inTotal: inTotalOf(row, isCredit), inTotalSaved: totalCell(row),
       opening: isCash ? cash.opening : null, lastImport: own[0] ?? null, income: total.income, expense: total.expense,
     };
   });
@@ -99,14 +107,24 @@ export function tailOf(account) {
 export function balanceTotals(views) {
   const totals = new Map();
   let unknown = 0;
+  // Счета вне общего остатка (кредитки по умолчанию): отдельно — долг по кредиткам и прочие.
+  const debt = new Map();
+  const outside = new Map();
   for (const view of views) {
     if (!view.active) continue;
+    if (view.inTotal === false) {
+      if (view.balance.minor === null) continue;
+      const into = view.isCredit ? debt : outside;
+      into.set(view.currency, (into.get(view.currency) ?? 0) + view.balance.minor);
+      continue;
+    }
     if (view.balance.minor === null) { unknown += 1; continue; }
     totals.set(view.currency, (totals.get(view.currency) ?? 0) + view.balance.minor);
   }
   // Тенге первыми, остальные валюты по алфавиту.
   const rank = ([currency]) => (currency === CASH_CURRENCY ? '' : currency);
-  return { totals: new Map([...totals].sort((a, b) => (rank(a) < rank(b) ? -1 : 1))), unknown };
+  const sorted = (map) => new Map([...map].sort((a, b) => (rank(a) < rank(b) ? -1 : 1)));
+  return { totals: sorted(totals), unknown, debt: sorted(debt), outside: sorted(outside) };
 }
 
 /** Занято ли название другим счётом. «Наличные» — всегда имя счёта наличных. */

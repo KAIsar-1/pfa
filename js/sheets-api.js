@@ -8,7 +8,7 @@ export const SHEET_SCHEMAS = Object.freeze({
   ImportLog: Object.freeze(['ImportID','Bank','AccountID','Filename','FileHash','FileSize','ImportDate','PeriodStart','PeriodEnd','ParserVersion','SchemaVersion','ExpectedTransactionCount','RecognizedTransactionCount','UnrecognizedRowCount','TotalDebit','TotalCredit','StatementTotal','StatementBalance','BalanceMismatch','ImportedCount','DuplicateCount','ErrorCount','WarningCount','ImportStatus','Warnings','CreatedAt']),
   ImportDuplicates: Object.freeze(['DuplicateCheckID','ImportID','DraftID','ExistingTransactionID','ExistingImportID','MatchMethod','MatchScore','MatchDetails','Decision','ReviewedAt','Comment']),
   Categories: Object.freeze(['CategoryID','Name','ParentCategoryID','Type','IsActive']),
-  Accounts: Object.freeze(['AccountID','Bank','AccountName','Currency','IsActive','CreditLimit']),
+  Accounts: Object.freeze(['AccountID','Bank','AccountName','Currency','IsActive','CreditLimit','InTotal']),
   Transfers: Object.freeze(['TransferID','FromTransactionID','ToTransactionID','Amount','Currency','Status','ConfirmedAt','ConfirmedBy','CreatedAt','UpdatedAt']),
   Budgets: Object.freeze(['BudgetID','Month','CategoryID','Limit','Currency','AccountID']),
   Rules: Object.freeze(['RuleID','MatchType','Field','Pattern','Direction','CategoryID','SubcategoryID','Priority','Confidence','RequiresReview','IsActive','CreatedBy','UpdatedAt','UpdatedBy']),
@@ -17,12 +17,13 @@ export const SHEET_SCHEMAS = Object.freeze({
 export const SHEET_ORDER = Object.freeze(Object.keys(SHEET_SCHEMAS));
 // QUEUE-20 (W64): последние столбцы, которых в таблицах прежних версий нет. Без них лист годен, значение читается пустым.
 // 16.12.2026: Accounts.CreditLimit — кредитный лимит кредитки (тиыны), вводится в карточке счёта.
-const OPTIONAL_TAIL = Object.freeze({ Budgets: 1, Accounts: 1 });
+// Accounts.InTotal — входит ли счёт в общий остаток: пусто — по умолчанию (кредитка — нет, остальные — да).
+const OPTIONAL_TAIL = Object.freeze({ Budgets: 1, Accounts: 2 });
 export const SCHEMA_VERSION = '1.3';
 const DEFAULT_BASE_URL = 'https://sheets.googleapis.com/v4';
 const DEFAULT_SHEET_NAMES = new Set(['Sheet1', 'Лист1']);
 const READ_RETRY_LIMIT = 3;
-const BOOLEAN_COLUMNS = new Set(['IsActive', 'RequiresReview']);
+const BOOLEAN_COLUMNS = new Set(['IsActive', 'RequiresReview', 'InTotal']);
 const DECIMAL_COLUMNS = new Set(['MatchScore', 'Confidence']);
 const INTEGER_COLUMNS = new Set([
   'Amount', 'FileSize', 'ExpectedTransactionCount', 'RecognizedTransactionCount',
@@ -811,6 +812,8 @@ export function createSheetsApi({
   }
   const ensureBudgetAccountColumn = () => ensureOptionalColumn('Budgets', 'AccountID');
   const ensureAccountLimitColumn = () => ensureOptionalColumn('Accounts', 'CreditLimit');
+  // InTotal стоит после CreditLimit: сначала нужен заголовок CreditLimit.
+  const ensureAccountTotalColumn = async () => { await ensureAccountLimitColumn(); return ensureOptionalColumn('Accounts', 'InTotal'); };
 
   /**
    * QUEUE-20 (W65, W69): изменить или удалить строки Budgets или Rules. Чужую правку ловит сравнение прежних значений.
@@ -870,9 +873,14 @@ export function createSheetsApi({
     // CreditLimit — только если его меняют: целое число тиынов или null (пусто).
     const withLimit = 'CreditLimit' in changes;
     if (withLimit && changes.CreditLimit !== null && !Number.isSafeInteger(changes.CreditLimit)) throw new SheetsApiError('INVALID_CHANGES', 'Неверный кредитный лимит.');
+    // InTotal — только если его меняют: true, false или null (по умолчанию).
+    const withTotal = 'InTotal' in changes;
+    if (withTotal && changes.InTotal !== null && typeof changes.InTotal !== 'boolean') throw new SheetsApiError('INVALID_CHANGES', 'Неверный признак общего остатка.');
     const limitOf = (value) => (value === '' || value == null ? null : Number(value));
+    const totalOf = (value) => (value === true || value === 'TRUE' || value === 'true' ? true : value === false || value === 'FALSE' || value === 'false' ? false : null);
     const same = (values, wanted) => String(values.AccountName ?? '') === wanted.AccountName && (values.IsActive !== false) === wanted.IsActive
-      && (!withLimit || !('CreditLimit' in wanted) || limitOf(values.CreditLimit) === wanted.CreditLimit);
+      && (!withLimit || !('CreditLimit' in wanted) || limitOf(values.CreditLimit) === wanted.CreditLimit)
+      && (!withTotal || !('InTotal' in wanted) || totalOf(values.InTotal) === wanted.InTotal);
     const locate = (sheet) => {
       const found = sheet.rows.filter(({ values }) => String(values.AccountID ?? '').trim() === accountId && String(values.Bank ?? '').trim() === bank);
       if (found.length !== 1) throw new SheetsApiError(found.length ? 'DUPLICATE_KEY' : 'ROW_NOT_FOUND', 'Счёт должен встречаться в Accounts ровно один раз.');
@@ -883,7 +891,7 @@ export function createSheetsApi({
       if (same(row.values, changes)) return { ok: true, updated: { ...row.values } };
       if (!same(row.values, expected)) throw new SheetsApiError('VERSION_CONFLICT', 'Счёт изменился после открытия. Сохранение остановлено.');
       const headers = SHEET_SCHEMAS.Accounts;
-      const data = ['AccountName', 'IsActive', ...(withLimit ? ['CreditLimit'] : [])].map((field) => ({
+      const data = ['AccountName', 'IsActive', ...(withLimit ? ['CreditLimit'] : []), ...(withTotal ? ['InTotal'] : [])].map((field) => ({
         range: `'Accounts'!${columnName(headers.indexOf(field))}${row.rowNumber}`, majorDimension: 'ROWS', values: [[changes[field] ?? '']],
       }));
       try {
@@ -903,5 +911,5 @@ export function createSheetsApi({
     return result;
   }
 
-  return Object.freeze({ readSheet, updateAccountRow, ensureBudgetAccountColumn, ensureAccountLimitColumn, updateBudgetRows, updateRuleRows, appendRowsBatch, updateRowOptimistic, updateTransactionsBatch, updateImportLogStatus, cancelImportLog, archiveImportTransactions, updateDuplicateDecision, inspectSpreadsheet, initializeSheets, schemas: SHEET_SCHEMAS, sheetOrder: SHEET_ORDER });
+  return Object.freeze({ readSheet, updateAccountRow, ensureBudgetAccountColumn, ensureAccountLimitColumn, ensureAccountTotalColumn, updateBudgetRows, updateRuleRows, appendRowsBatch, updateRowOptimistic, updateTransactionsBatch, updateImportLogStatus, cancelImportLog, archiveImportTransactions, updateDuplicateDecision, inspectSpreadsheet, initializeSheets, schemas: SHEET_SCHEMAS, sheetOrder: SHEET_ORDER });
 }

@@ -447,3 +447,37 @@ test('Home Credit: кредитка Озен — свой вид по ParserVers
   assert.equal(cardStyle({ bank: 'Home Credit', isCash: false, lastImport: { ParserVersion: 'homecredit-credit/1.0;card=5220' } }), 'homecredit-ozen');
   assert.equal(cardStyle({ bank: 'Home Credit', isCash: false, lastImport: { ParserVersion: 'homecredit/1.0' } }), 'homecredit', 'слово homecredit само по себе не кредитка');
 });
+
+test('общий остаток: кредитка по умолчанию не входит, долг отдельной строкой; переключатель в карточке счёта меняет это', async () => {
+  const credit = { Bank: 'Home Credit', AccountID: 'KZ00FAKE0000000009', ImportID: 'HC' };
+  const ctx = await setup({
+    transactions: [txValues('A'), txValues('B', credit)],
+    imports: [imp('IMP'), imp('HC', { ...credit, ParserVersion: 'homecredit-credit/1.0', StatementBalance: 7700000 })],
+    accounts: [{ ...credit, AccountName: '', Currency: 'KZT', IsActive: true, CreditLimit: 10000000 }],
+    oldAccounts: false,
+  });
+  const totals = () => textOf(all(ctx.root, (n) => hasClass(n, 'acc-totals'))[0]).replace(/\u00a0/g, ' ');
+  assert.match(totals(), /Всего на счетах\s*50 000,00 ₸/, 'только Kaspi');
+  assert.match(totals(), /Долг по кредиткам: −23 000,00 ₸/);
+  const card = () => ctx.cards().find((c) => /Home Credit/.test(textOf(c)));
+  card().find((n) => n.tagName === 'button').click();
+  const box = all(ctx.dialogs().at(-1), (n) => n.tagName === 'input' && n.type === 'checkbox')[0];
+  assert.equal(box.checked, false, 'у кредитки по умолчанию выключено');
+  box.checked = true;
+  await ctx.press('Сохранить');
+  assert.match(totals(), /Всего на счетах\s*27 000,00 ₸/, '50 000 − 23 000');
+  assert.doesNotMatch(totals(), /Долг по кредиткам/);
+  assert.deepEqual((await ctx.sheet('Accounts')).map((v) => [v.AccountID, String(v.InTotal)]), [['KZ00FAKE0000000009', 'true']]);
+  await ctx.press('Отменить', ctx.toast());
+  assert.match(totals(), /Долг по кредиткам/);
+  ctx.section.destroy();
+});
+
+test('общий остаток: обычный счёт можно исключить, его остаток виден отдельной строкой', () => {
+  const v = (key, minor, o = {}) => ({ key, currency: 'KZT', active: true, isCredit: false, inTotal: true, balance: { minor }, ...o });
+  const r = balanceTotals([v('a', 1000), v('b', 500, { inTotal: false }), v('c', -300, { isCredit: true, inTotal: false }), v('d', null, { inTotal: false })]);
+  assert.equal(r.totals.get('KZT'), 1000);
+  assert.equal(r.outside.get('KZT'), 500);
+  assert.equal(r.debt.get('KZT'), -300);
+  assert.equal(r.unknown, 0, 'счёт вне общего остатка не считается «неизвестным»');
+});

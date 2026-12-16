@@ -207,6 +207,9 @@ export function mountAccountsSection({ root, documentRef = document, windowRef =
     box.append(make('span', 'muted', 'Всего на счетах'));
     box.append(...(totals.size ? [...totals].map(([currency, minor]) => make('b', null, formatPlain(minor, currency))) : [make('b', null, DASH)]));
     if (unknown) box.append(make('small', null, `Без счетов, остаток которых неизвестен: ${unknown}`));
+    const { debt, outside } = balanceTotals(views);
+    if (debt.size) box.append(make('small', 'acc-debt', `Долг по кредиткам: ${[...debt].map(([currency, minor]) => formatPlain(minor, currency)).join(', ')} — в общий остаток не входит`));
+    if (outside.size) box.append(make('small', null, `Не входит в общий остаток: ${[...outside].map(([currency, minor]) => formatPlain(minor, currency)).join(', ')}`));
     return box;
   }
 
@@ -360,6 +363,15 @@ export function mountAccountsSection({ root, documentRef = document, windowRef =
       limitWrap.append(make('span', null, `Кредитный лимит, ${view.currency === 'KZT' ? '₸' : view.currency}`), limitInput);
     }
 
+    // Входит ли счёт в общий остаток. Доходы и расходы счёта считаются всегда.
+    const totalRow = make('label', 'check');
+    const totalInput = make('input');
+    totalInput.type = 'checkbox';
+    totalInput.checked = view.inTotal !== false;
+    const totalText = make('span', null, 'Учитывать в общем остатке');
+    totalText.append(make('small', 'check-note', view.isCredit ? 'У кредитки по умолчанию выключено: долг показывается отдельной строкой. Расходы считаются всегда.' : 'Доходы и расходы счёта считаются всегда.'));
+    totalRow.append(totalInput, totalText);
+
     const facts = make('div', 'ed-sec');
     if (view.isCash) {
       facts.append(fact('Валюта', view.currency));
@@ -383,20 +395,20 @@ export function mountAccountsSection({ root, documentRef = document, windowRef =
     const submit = (own) => {
       const name = cleanText(input.value);
       if (name && isNameTaken(views, view, name)) { own.say('Счёт с таким названием уже есть.'); input.focus?.(); return; }
-      if (!limitInput) {
-        if (name === view.name) { own.close(); return; }
-        store(own, view, { name, active: view.active }, 'Название сохранено');
-        return;
-      }
-      const limit = parseLimit(limitInput.value);
+      const limit = limitInput ? parseLimit(limitInput.value) : view.creditLimit;
       if (limit === undefined) { own.say('Лимит — сумма в тенге, например 300 000.'); limitInput.focus?.(); return; }
-      if (name === view.name && limit === view.creditLimit) { own.close(); return; }
-      store(own, view, { name, active: view.active, creditLimit: limit }, limit === view.creditLimit ? 'Название сохранено' : 'Кредитный лимит сохранён');
+      const inTotal = totalInput.checked === true;
+      const totalChanged = inTotal !== (view.inTotal !== false);
+      const limitChanged = Boolean(limitInput) && limit !== view.creditLimit;
+      if (name === view.name && !limitChanged && !totalChanged) { own.close(); return; }
+      const next = { name, active: view.active, ...(limitChanged ? { creditLimit: limit } : {}), ...(totalChanged ? { inTotal } : {}) };
+      const message = totalChanged ? (inTotal ? 'Счёт входит в общий остаток' : 'Счёт не входит в общий остаток') : limitChanged ? 'Кредитный лимит сохранён' : 'Название сохранено';
+      store(own, view, next, message);
     };
     const dialog = dialogs.open({
       title: view.label, kind: 'side', returnFocus: () => openers.get(key),
       body: [
-        make('div', 'ed-amount', view.balance.minor === null ? DASH : formatPlain(view.balance.minor, view.currency)), make('small', null, balanceNote(view)), wrap, ...(limitInput ? [limitWrap] : []), facts,
+        make('div', 'ed-amount', view.balance.minor === null ? DASH : formatPlain(view.balance.minor, view.currency)), make('small', null, balanceNote(view)), wrap, ...(limitInput ? [limitWrap] : []), totalRow, facts,
         make('p', 'muted tiny field-note', view.active ? 'Скрытый счёт виден только здесь и не входит в общий остаток. Его операции остаются в доходах и расходах.' : 'Счёт скрыт: он виден только здесь и не входит в общий остаток. Его операции остаются в доходах и расходах.'),
       ],
       foot: (own) => [
@@ -409,7 +421,7 @@ export function mountAccountsSection({ root, documentRef = document, windowRef =
   /** Записать название и видимость; «Отменить» возвращает прежние. */
   function store(own, view, next, message) {
     const account = { bank: view.bank, accountId: view.accountId, currency: view.currency };
-    const before = { name: view.savedName, active: view.active, ...('creditLimit' in next ? { creditLimit: view.creditLimit } : {}) };
+    const before = { name: view.savedName, active: view.active, ...('creditLimit' in next ? { creditLimit: view.creditLimit } : {}), ...('inTotal' in next ? { inTotal: view.inTotalSaved ?? null } : {}) };
     const send = (expected, wanted) => ({ operationId, now }) => editor.saveAccount({ account, expected, next: wanted, operationId, now });
     return edit.save(own, {
       send: send(before, next), message,

@@ -262,12 +262,13 @@ export function mountHomeSection({ root, documentRef = document, windowRef = doc
     const compare = (now, before) => { const text = previous ? changeText(now, before) : ''; return text ? `${text} ${previous.label}` : ''; };
     const stats = make('div', 'stats home-stats');
     balanceButton = button('stat-button', undefined, () => openBalanceDays({
-      dialogs, documentRef, windowRef, title: 'Остаток по дням', views: data.views, items, context, labels, month, returnFocus: () => balanceButton,
+      dialogs, documentRef, windowRef, title: 'Остаток по дням', views: data.balanceViews ?? data.views, items, context, labels, month, returnFocus: () => balanceButton,
     }));
     balanceButton.setAttribute('aria-haspopup', 'dialog');
     const note = [
       balance.minor === null ? 'остаток неизвестен' : balance.oldest ? `по выпискам, самая ранняя — до ${dayText(balance.oldest)}` : 'по записанным операциям',
       balance.minor !== null && balance.unknown ? `без счетов с неизвестным остатком: ${balance.unknown}` : '',
+      balance.debt ? `долг по кредиткам ${money(balance.debt)} не входит` : '',
     ].filter(Boolean).join('; ');
     balanceButton.append(make('small', null, 'Остаток на счетах'), make('b', balance.minor < 0 ? 'is-negative' : '', balance.minor === null ? DASH : money(balance.minor)), make('small', 'delta', note), make('span', 'stat-more', 'По дням ›'));
     const isOver = totals.result < 0;
