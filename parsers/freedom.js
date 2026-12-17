@@ -5,7 +5,8 @@ const ALIASES = {
   type: ['Операция'], description: ['Детали', 'Описание'],
 };
 const DATE_RE = /^\d{2}\.\d{2}\.\d{4}$/;
-const MONEY_RE = /^([+-])\s*([\d,]+(?:\.\d{1,2})?)\s*(?:₸|KZT|\$|USD|€|EUR|₽|RUB)?$/i;
+// Покупка за рубежом печатается в валюте покупки: ¥, £, ₩ и т. п. (17.12.2026) — знак валюты любой.
+const MONEY_RE = /^([+-])\s*([\d,]+(?:\.\d{1,2})?)\s*(?:[A-Z]{3}|[^\d\s,.+-]{1,3})?$/i;
 const round2 = (n) => Math.round((n + Number.EPSILON) * 100) / 100;
 
 function parseDate(s) {
@@ -143,7 +144,10 @@ export function parseFreedomPages(pages, { layout } = {}) {
       const cells = parts.flatMap((p) => p.cells);
       const dateCell = line.cells.find(isDateCell);
       const moneyCells = cells.filter((c) => c.x < cols.type - 5 && c.x > dateCell.x + 20 && parseMoney(c.text));
-      const typeText = clean(cells.filter((c) => Math.abs(c.x - cols.type) <= 35 && c.x < continuationX).map((c) => c.text).join(' '));
+      // «Сумма в / обработке» на разрыве страницы (17.12.2026): «Сумма в» остаётся внизу страницы и прилипает
+      // к строке выше, а «обработке» уходит на следующую страницу к своей дате. Половинки ставятся на место.
+      const rawType = clean(cells.filter((c) => Math.abs(c.x - cols.type) <= 35 && c.x < continuationX).map((c) => c.text).join(' '));
+      const typeText = /^обработке$/i.test(rawType) ? 'Сумма в обработке' : rawType.replace(/^(.+?)\s+Сумма в$/i, '$1');
       const currencyCell = cells.find((c) => /^[A-Z]{3}$/.test(c.text) && c.x < cols.type);
       const description = clean(cells.filter((c) => c.x >= continuationX).map((c) => c.text).join(' '));
       const sourceText = clean(parts.map((p) => p.text).join(' '));

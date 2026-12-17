@@ -248,3 +248,27 @@ test('Freedom мультивалютная: предпросмотр делит�
   assert.ok(!preview.report.checks.some((c) => c.code === 'MIXED_CURRENCIES'), 'валюты сверяются по счетам, не вместе');
   assert.deepEqual(preview.accounts.map((a) => [a.currency, a.count, a.credit, a.debit]), [['KZT', 2, 0, 35000], ['USD', 2, 1200, 0]]);
 });
+
+// Старая годовая выписка (17.12.2026): «Сумма в / обработке» на разрыве страницы, покупка в юанях.
+test('Freedom: «Сумма в / обработке» на разрыве страницы не прилипает к покупке выше', () => {
+  const pages = [
+    { pageNumber: 1, items: cover([]) },
+    { pageNumber: 2, items: [...header(), ...tx('15.10.2026', '-300.00 ₸', 'KZT', 'Покупка', 'MAGAZIN', 680), item('Сумма в', 310, 658)] },
+    { pageNumber: 3, items: [...header(), ...tx('16.10.2026', '-17.00 ₸', 'KZT', 'обработке', 'TAXI', 680)] },
+  ];
+  const out = parseFreedomPages(pages);
+  assert.deepEqual(out.transactions.map((r) => r.SourceOperationType), ['Покупка']);
+  assert.deepEqual(out.pendingRows.map((r) => r.SourceOperationType), ['Сумма в обработке']);
+});
+
+test('Freedom: сумма со знаком ¥ читается; курсы двух валют находятся по итогам шапки', () => {
+  const FAKE_CNY = 'KZ00FAKE000000000CNY';
+  const pages = multiPages(['Перевод -300.00₸', 'Пополнение +1,200.00₸', 'Покупка -1,050.00₸']);
+  pages[0].items.push(item(`${FAKE_CNY} CNY 0.00 ¥`, 20, 700));
+  pages[1].items.push(...tx('18.10.2026', '-20.00 ¥', 'CNY', 'Покупка', 'SHOP CN', 560));
+  const out = parseFreedomStatement(pages);
+  assert.equal(out.expected.unrecognizedRowCount, 0);
+  assert.ok(out.parsed.some((p) => p.currency === 'CNY' && p.amount === '20.00' && p.direction === 'Debit'));
+  assert.deepEqual(out.summaryMismatches, [], 'доллары по 100 ₸, юани по 50 ₸');
+  assert.deepEqual(out.rates, { USD: 100, CNY: 50 });
+});
